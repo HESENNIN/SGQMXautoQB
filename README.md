@@ -4,7 +4,7 @@
 
 ## 下载
 
-最新版桌面程序请到 Releases 页面下载 `三国全明星开箱助手.exe`：
+最新版桌面程序请到 Releases 页面下载 `SanguoQMX-Assistant.exe`（程序窗口标题为“三国全明星开箱助手”）：
 
 https://github.com/HESENNIN/SGQMXautoQB/releases/latest
 
