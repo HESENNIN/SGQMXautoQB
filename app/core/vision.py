@@ -22,6 +22,7 @@ _MAIN_NAV_ROI = (slice(755, 866), slice(40, 145))
 _MAIN_NAV_MIN_BRIGHTNESS = 70.0
 _MAIN_NAV_MIN_CORR = 0.80
 _BUTTON_3X_SEARCH = (slice(583, 659), slice(117, 373))
+_BUTTON_ICON_SEARCH = (slice(575, 632), slice(150, 240))
 _AD_DONE_SEARCH = (slice(4, 56), slice(4, 290))
 _INTEL_BADGE_ROI = (slice(778, 812), slice(326, 360))
 _INTEL_POPUP_SEARCH = (slice(148, 206), slice(180, 309))
@@ -194,6 +195,24 @@ def intel_badge_score(image: np.ndarray) -> int:
 
 def has_intel_badge(image: np.ndarray) -> bool:
     return intel_badge_score(image) > 60
+
+
+def button_3x_variant(image: np.ndarray) -> str | None:
+    search_roi = image[_BUTTON_ICON_SEARCH].astype(np.int32)
+    b = search_roi[:, :, 0]
+    g = search_roi[:, :, 1]
+    r = search_roi[:, :, 2]
+    search_mask = ((r > 130) & (g > 170) & (b < 120)).astype(np.float32)
+    scores = {}
+    for variant in ("video", "share"):
+        template = (_template(f"button_3x_{variant}.png") > 127).astype(np.float32)
+        if search_mask.shape[0] < template.shape[0] or search_mask.shape[1] < template.shape[1]:
+            return None
+        result = cv2.matchTemplate(search_mask, template, cv2.TM_CCOEFF_NORMED)
+        scores[variant] = float(result.max())
+    if max(scores.values()) < 0.70:
+        return None
+    return "video" if scores["video"] >= scores["share"] else "share"
 
 
 def intel_popup_score(image: np.ndarray) -> float:

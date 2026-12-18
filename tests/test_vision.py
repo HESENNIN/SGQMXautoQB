@@ -37,6 +37,8 @@ class DetectorTests(unittest.TestCase):
         cls.ad_colorful_green = load("ad_colorful_green.png")
         cls.intel_popup = load("intel_reward_popup.png")
         cls.main_small_intel_real = load("main_small_intel_real.png")
+        cls.chest_page_video = load("chest_page_video.png")
+        cls.chest_page_share = load("chest_page_share.png")
 
     def test_role_detection(self) -> None:
         self.assertEqual(vision.classify_role(self.main_big), Role.BIG)
@@ -53,10 +55,20 @@ class DetectorTests(unittest.TestCase):
     def test_threefold_button(self) -> None:
         self.assertTrue(vision.has_3x_button(self.chest_page))
         self.assertTrue(vision.has_3x_button(self.chest_page2))
+        self.assertTrue(vision.has_3x_button(self.chest_page_video))
+        self.assertTrue(vision.has_3x_button(self.chest_page_share))
         self.assertFalse(vision.has_3x_button(self.main_small))
         self.assertFalse(vision.has_3x_button(self.ad_countdown))
         self.assertFalse(vision.has_3x_button(self.ad_done_a))
         self.assertFalse(vision.has_3x_button(self.ad_colorful_green))
+
+    def test_threefold_variant(self) -> None:
+        self.assertEqual(vision.button_3x_variant(self.chest_page), "video")
+        self.assertEqual(vision.button_3x_variant(self.chest_page2), "video")
+        self.assertEqual(vision.button_3x_variant(self.chest_page_video), "video")
+        self.assertEqual(vision.button_3x_variant(self.chest_page_share), "share")
+        self.assertIsNone(vision.button_3x_variant(self.main_small))
+        self.assertIsNone(vision.button_3x_variant(self.ad_done_a))
 
     def test_ad_done(self) -> None:
         self.assertTrue(vision.is_ad_done(self.ad_done_a))
@@ -136,6 +148,7 @@ class DetectorTests(unittest.TestCase):
         for name in (
             "main_small.png",
             "chest_page_small.png",
+            "chest_page_share.png",
             "ad_done_c_clock.png",
             "intel_reward_popup.png",
             "main_small_intel_real.png",
@@ -152,6 +165,10 @@ class DetectorTests(unittest.TestCase):
                 self.assertEqual(vision.classify_role(canonical), Role.SMALL)
             elif name == "chest_page_small.png":
                 self.assertTrue(vision.has_3x_button(canonical))
+                self.assertEqual(vision.button_3x_variant(canonical), "video")
+            elif name == "chest_page_share.png":
+                self.assertTrue(vision.has_3x_button(canonical))
+                self.assertEqual(vision.button_3x_variant(canonical), "share")
             elif name == "intel_reward_popup.png":
                 self.assertTrue(vision.is_intel_reward_popup(canonical))
             elif name == "main_small_intel_real.png":

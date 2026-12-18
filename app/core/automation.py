@@ -251,6 +251,13 @@ class AutomationWorker(QThread):
                 self._close_ad_and_return_main(win)
                 continue
             if state == "chest":
+                variant = vision.button_3x_variant(image)
+                if variant == "share":
+                    raise _Attention(
+                        "当前三倍领取为分享方式，非视频广告：请退出并重新进入小游戏刷新出视频次数，回到主界面后点击继续"
+                    )
+                if variant is None:
+                    raise _Attention("无法识别三倍领取按钮类型，请人工查看")
                 cycles += 1
                 self._claim_threefold(win, cycles)
                 continue
@@ -298,13 +305,20 @@ class AutomationWorker(QThread):
             self._log("已点击三倍领取，等待广告开始…")
             image = self._wait_until_stable(
                 win,
-                lambda img: vision.is_ad_done(img) or vision.is_ad_playing(img),
+                lambda img: (
+                    vision.is_ad_done(img)
+                    or vision.is_ad_playing(img)
+                    or vision.is_main_screen(img)
+                ),
                 8.0,
             )
             if image is not None:
                 if vision.is_ad_done(image):
                     self._log("广告显示已获得奖励")
                     self._close_ad_and_return_main(win)
+                    return
+                if vision.is_main_screen(image):
+                    self._log("点击三倍领取后直接返回主界面，继续下一轮")
                     return
                 self._log("广告播放中，等待出现“已获得奖励”…")
                 break
@@ -318,7 +332,11 @@ class AutomationWorker(QThread):
 
         image = self._wait_until_stable(
             win,
-            lambda img: vision.is_ad_done(img) or vision.is_main_screen(img),
+            lambda img: (
+                vision.is_ad_done(img)
+                or vision.is_main_screen(img)
+                or vision.has_3x_button(img)
+            ),
             90.0,
         )
         if image is None:
@@ -332,8 +350,10 @@ class AutomationWorker(QThread):
         if vision.is_ad_done(image):
             self._log("广告显示已获得奖励")
             self._close_ad_and_return_main(win)
-        else:
+        elif vision.is_main_screen(image):
             self._log("广告已自动关闭")
+        else:
+            raise _Attention("广告未完成即结束并返回开箱页，请人工查看")
 
     def _claim_intel_popup(self, win: winctl.GameWindow):
         self._emit_state(RunState.RUNNING, "领取南蛮情报")
