@@ -23,6 +23,8 @@ def main() -> int:
         str(ROOT / "app" / "assets" / "icon.ico"),
         "--add-data",
         f"{ROOT / 'app' / 'assets'};assets",
+        "--collect-all",
+        "rapidocr_onnxruntime",
         "--paths",
         str(ROOT),
         "--distpath",

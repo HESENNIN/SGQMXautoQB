@@ -41,6 +41,11 @@ class DetectorTests(unittest.TestCase):
         cls.chest_page_share = load("chest_page_share.png")
         cls.ad_done_scaled = load("ad_done_scaled.png")
         cls.ad_abort_dialog = load("ad_abort_dialog.png")
+        cls.ad_bright_white = load("ad_bright_white.png")
+        cls.ad_snow_bright = load("ad_snow_bright.png")
+        cls.ad_done_snowy = load("ad_done_snowy.png")
+        cls.ad_done_grassy = load("ad_done_grassy.png")
+        cls.ad_countdown_snow = load("ad_countdown_snow.png")
 
     def test_role_detection(self) -> None:
         self.assertEqual(vision.classify_role(self.main_big), Role.BIG)
@@ -78,6 +83,11 @@ class DetectorTests(unittest.TestCase):
         self.assertTrue(vision.is_ad_done(self.ad_done_clock))
         self.assertTrue(vision.is_ad_done(self.ad_done_orange))
         self.assertTrue(vision.is_ad_done(self.ad_done_scaled))
+        self.assertTrue(vision.is_ad_done(self.ad_done_snowy))
+        self.assertTrue(vision.is_ad_done(self.ad_done_grassy))
+        self.assertFalse(vision.is_ad_done(self.ad_countdown_snow))
+        self.assertFalse(vision.is_ad_done(self.ad_snow_bright))
+        self.assertFalse(vision.is_ad_done(self.ad_bright_white))
         self.assertFalse(vision.is_ad_done(self.ad_countdown))
         self.assertFalse(vision.is_ad_done(self.ad_countdown_bright))
         self.assertFalse(vision.is_ad_done(self.main_small))
@@ -104,6 +114,9 @@ class DetectorTests(unittest.TestCase):
         self.assertTrue(vision.is_main_screen(synthetic_small))
         self.assertTrue(vision.has_intel_badge(self.main_small_intel_real))
         self.assertEqual(vision.classify_role(self.main_small_intel_real), Role.SMALL)
+        red_ad = self.main_small.copy()
+        red_ad[778:812, 326:360] = (0, 0, 255)
+        self.assertFalse(vision.has_intel_badge(red_ad))
 
     def test_ad_abort_dialog(self) -> None:
         self.assertTrue(vision.is_ad_abort_dialog(self.ad_abort_dialog))
@@ -116,6 +129,8 @@ class DetectorTests(unittest.TestCase):
             self.ad_done_scaled,
             self.ad_countdown,
             self.ad_countdown_bright,
+            self.ad_bright_white,
+            self.ad_snow_bright,
             self.intel_popup,
         ):
             self.assertFalse(vision.is_ad_abort_dialog(negative))

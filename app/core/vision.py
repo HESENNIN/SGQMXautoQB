@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from enum import Enum
 from functools import lru_cache
+import time
 
 import cv2
 import numpy as np
@@ -153,19 +154,59 @@ def ad_done_score(image: np.ndarray) -> float:
     return ad_done_metrics(image)[0]
 
 
+_OCR_ENGINE = None
+_OCR_CACHE_TIME = 0.0
+_OCR_CACHE_TEXT = ""
+
+
+def _ocr_engine():
+    global _OCR_ENGINE
+    if _OCR_ENGINE is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _OCR_ENGINE = RapidOCR()
+    return _OCR_ENGINE
+
+
+def _ocr_text_is_done(text: str) -> bool:
+    return ("已" in text or "己" in text) and ("获得奖" in text)
+
+
+def _ocr_pill_text(image: np.ndarray) -> str:
+    global _OCR_CACHE_TIME, _OCR_CACHE_TEXT
+    now = time.monotonic()
+    if now - _OCR_CACHE_TIME < 1.2 and _OCR_CACHE_TEXT and not _ocr_text_is_done(_OCR_CACHE_TEXT):
+        return _OCR_CACHE_TEXT
+    crop = image[4:52, 40:270]
+    upscaled = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    try:
+        result, _ = _ocr_engine()(upscaled)
+        text = "".join(item[1] for item in result).replace(" ", "") if result else ""
+    except Exception:
+        text = ""
+    _OCR_CACHE_TIME = now
+    _OCR_CACHE_TEXT = text
+    return text
+
+
 def is_ad_done(image: np.ndarray) -> bool:
     if is_main_screen(image):
         return False
-    full, left_white = ad_done_metrics(image)
-    return full > 0.80 and left_white <= 60.0
+    full, _ = ad_done_metrics(image)
+    if full < 0.75:
+        return False
+    return _ocr_text_is_done(_ocr_pill_text(image))
 
 
 def is_ad_abort_dialog(image: np.ndarray) -> bool:
     if is_main_screen(image):
         return False
-    roi = image[358:510, 96:395]
-    white_ratio = float((roi.min(axis=2) > 200).mean())
-    return white_ratio > 0.80
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    template = _template("ad_abort_dialog.png")
+    search = gray[340:530, 80:410]
+    if search.shape[0] < template.shape[0] or search.shape[1] < template.shape[1]:
+        return False
+    result = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
+    return float(result.max()) > 0.70
 
 
 def is_ad_playing(image: np.ndarray) -> bool:
@@ -192,7 +233,8 @@ def intel_badge_score(image: np.ndarray) -> int:
 
 
 def has_intel_badge(image: np.ndarray) -> bool:
-    return intel_badge_score(image) > 60
+    score = intel_badge_score(image)
+    return 60 < score < 450
 
 
 def button_3x_variant(image: np.ndarray) -> str | None:
