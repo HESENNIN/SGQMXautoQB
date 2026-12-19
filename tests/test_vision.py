@@ -47,6 +47,7 @@ class DetectorTests(unittest.TestCase):
         cls.ad_done_grassy = load("ad_done_grassy.png")
         cls.ad_countdown_snow = load("ad_countdown_snow.png")
         cls.ad_done_small_font = load("ad_done_small_font.png")
+        cls.ad_done_small_topbar = load("ad_done_small_topbar.png")
         cls.main_small_tan = load("main_small_tan.png")
         cls.main_big_live = load("main_big_live.png")
 
@@ -123,6 +124,13 @@ class DetectorTests(unittest.TestCase):
         red_ad = self.main_small.copy()
         red_ad[778:812, 326:360] = (0, 0, 255)
         self.assertFalse(vision.has_intel_badge(red_ad))
+
+    def test_close_button_locator(self) -> None:
+        for image in (self.ad_done_a, self.ad_done_small_font, self.ad_done_small_topbar):
+            point = vision.find_close_button(image)
+            self.assertIsNotNone(point)
+            self.assertGreater(point[0], 430)
+            self.assertLess(point[1], 50)
 
     def test_ad_abort_dialog(self) -> None:
         self.assertTrue(vision.is_ad_abort_dialog(self.ad_abort_dialog))

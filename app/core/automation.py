@@ -401,7 +401,9 @@ class AutomationWorker(QThread):
     def _close_ad_and_return_main(self, win: winctl.GameWindow) -> None:
         self._emit_state(RunState.RUNNING, "点击关闭广告，返回主界面")
         for attempt in range(1, 5):
-            self._click(win, vision.AD_CLOSE_POINT)
+            current_image = self._capture(win)
+            close_point = vision.find_close_button(current_image) or vision.AD_CLOSE_POINT
+            self._click(win, close_point)
             image = self._wait_until_stable(
                 win,
                 lambda img: (

@@ -199,6 +199,24 @@ def is_ad_done(image: np.ndarray) -> bool:
     return _ocr_text_is_done(_ocr_pill_text(image))
 
 
+def find_close_button(image: np.ndarray) -> tuple[float, float] | None:
+    crop = image[0:60, 350:488]
+    upscaled = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    try:
+        result, _ = _ocr_engine()(upscaled)
+    except Exception as exc:
+        logger.warning("OCR 识别关闭按钮失败：%s", exc)
+        return None
+    if not result:
+        return None
+    for box, text, _conf in result:
+        if "关" in text and "闭" in text:
+            xs = [point[0] / 3 + 350 for point in box]
+            ys = [point[1] / 3 for point in box]
+            return ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
+    return None
+
+
 def is_ad_abort_dialog(image: np.ndarray) -> bool:
     if is_main_screen(image):
         return False
