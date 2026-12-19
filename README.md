@@ -2,6 +2,8 @@
 
 在 Windows 桌面上后台运行《三国全明星》微信小程序窗口，自动完成小号开箱循环，直到获得一个**情报**后暂停。
 
+当前 `main` 分支为 Rust 重写版本（原生 Win32 界面、纯 Rust OCR 推理、单文件 exe 约 22 MB）。旧版 Python/PySide6 实现保留在 `legacy-python` 分支与旧 Release 中。
+
 ## 下载
 
 最新版桌面程序请到 Releases 页面下载 `SanguoQMX-Assistant.exe`（程序窗口标题为“三国全明星开箱助手”）：
@@ -22,9 +24,9 @@ https://github.com/HESENNIN/SGQMXautoQB/releases/latest
 
 ## 使用
 
-1. 双击打包好的助手程序（Release 下载文件名为 `SanguoQMX-Assistant.exe`；源码打包产物位于 `dist/`）。
+1. 双击打包好的助手程序（Release 下载文件名为 `SanguoQMX-Assistant.exe`）。
 2. 确认《三国全明星》游戏窗口已打开（窗口可以被其他窗口遮挡，但不要最小化）。
-3. 在窗口列表中确认小号被识别为“小号（自动）”；如果识别有误，可在最后一列手动指定。
+3. 在窗口列表中确认小号被识别为“小号（自动）”；如果识别有误，可选中窗口后在“手动纠正所选窗口”中指定。
 4. 点击“开始”。程序会在后台自动操作小号，你可以继续使用鼠标做其他事情。
 5. 获得情报后程序自动暂停并提示“已获得情报，任务暂停”；下次需要再次执行时，点击“开始”。
 
@@ -38,35 +40,32 @@ https://github.com/HESENNIN/SGQMXautoQB/releases/latest
 - **关闭按钮未生效 / 广告超时**：同样暂停并提示，日志中会记录当前步骤，便于排查。
 - **广告未看完确认弹窗**：若因故出现“暂未获得奖励 是否继续观看视频”弹窗，脚本会自动点击“继续”恢复观看，等广告完成后再关闭并继续下一轮。
 - **切换了窗口大小或位置**：识别基于标题栏以下内容区的比例坐标，窗口被拖动或等比缩放后仍可正常工作；若窗口当前不在游戏主界面，界面判定会显示“待确认（非主界面）”，回到主界面后恢复。
-- **手动纠正**：如果自动判定的大/小号不符合预期，在窗口列表最后一列选择“强制小号/强制大号”即可；也可以随时点“暂停/继续”或“停止”。
+- **手动纠正**：如果自动判定的大/小号不符合预期，在窗口列表中选中对应窗口，再用“手动纠正所选窗口”下拉框选择“强制大号/强制小号”即可；也可以随时点“暂停/继续”或“停止”。
 
-## 从源码运行
+## 从源码运行与构建
 
-```powershell
-python -m pip install -r requirements.txt
-python -m app.main
-```
-
-单元测试：
+需要 Rust stable（MSVC 工具链）与 Windows SDK（用于嵌入程序图标）：
 
 ```powershell
-python -m unittest discover -s tests -v
+cargo test
+cargo build --release
+# 或一键构建并复制发布文件：
+.\scripts\build.ps1
 ```
 
-打包单文件 exe：
-
-```powershell
-python scripts/build_exe.py
-```
+产物为 `target\release\sanguo-assistant.exe`（`build.ps1` 会复制为 `dist\SanguoQMX-Assistant.exe`）。单文件已内嵌识别模板与 PP-OCRv4 识别模型，无额外 DLL 或模型文件。
 
 ## 项目结构
 
-- `app/main.py`：程序入口、单实例检查、日志
-- `app/core/winctl.py`：窗口发现、PrintWindow 截图、后台消息点击
-- `app/core/vision.py`：画面归一化与识别（角色、主界面、开箱页、广告完成、情报红点、宝箱）
-- `app/core/scanner.py`：窗口扫描与手动纠正覆盖
-- `app/core/automation.py`：自动化状态机（QThread）
-- `app/ui/main_window.py`：PySide6 界面与系统托盘
-- `app/assets/`：图标与识别模板
+- `src/main.rs`：程序入口、DPI 感知、单实例互斥
+- `src/win.rs`：窗口发现、PrintWindow 截图、后台消息点击
+- `src/image.rs`：RGB 图像、缩放与灰度转换
+- `src/vision.rs`：画面归一化与识别（角色、主界面、开箱页、广告完成、情报红点、宝箱、弹窗）
+- `src/ocr.rs`：内嵌 PP-OCRv4 识别模型（tract-onnx 纯 Rust 推理）与文字解码
+- `src/scanner.rs`：窗口扫描与手动纠正覆盖
+- `src/automation.rs`：自动化状态机（工作线程、暂停/继续、异常处理）
+- `src/ui.rs`：原生 Win32 界面、系统托盘与通知
+- `src/logging.rs`：本地日志文件
+- `assets/`：图标、识别模板、OCR 模型与字典
 - `tests/`：单元测试与实测画面 fixture
 - `GLOSSARY.md`、`docs/adr/`：领域术语与架构决策

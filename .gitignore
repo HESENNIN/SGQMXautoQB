@@ -6,3 +6,4 @@ dist/
 .check/
 .probe/
 *.log
+/target/

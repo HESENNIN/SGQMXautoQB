@@ -1,0 +1,496 @@
+use std::sync::OnceLock;
+
+use crate::image::{rgb_to_gray, Gray, Rgb};
+use crate::ocr;
+use crate::win;
+
+pub const CANON_W: usize = 488;
+pub const CANON_H: usize = 866;
+
+pub const CHEST_POINT: (f64, f64) = (30.0, 352.0);
+pub const CLAIM_3X_POINT: (f64, f64) = (244.0, 619.0);
+pub const AD_CLOSE_POINT: (f64, f64) = (460.0, 24.0);
+pub const AD_ABORT_CONTINUE_POINT: (f64, f64) = (320.0, 477.0);
+pub const INTEL_CLAIM_POINT: (f64, f64) = (245.0, 583.0);
+
+const MAIN_NAV_Y0: usize = 755;
+const MAIN_NAV_Y1: usize = 866;
+const MAIN_NAV_X0: usize = 40;
+const MAIN_NAV_X1: usize = 145;
+const MAIN_NAV_MIN_BRIGHTNESS: f64 = 70.0;
+const MAIN_NAV_MIN_CORR: f64 = 0.80;
+
+const BUTTON_3X_Y0: usize = 583;
+const BUTTON_3X_Y1: usize = 659;
+const BUTTON_3X_X0: usize = 117;
+const BUTTON_3X_X1: usize = 373;
+
+const BUTTON_ICON_Y0: usize = 575;
+const BUTTON_ICON_Y1: usize = 632;
+const BUTTON_ICON_X0: usize = 150;
+const BUTTON_ICON_X1: usize = 240;
+
+const INTEL_BADGE_Y0: usize = 778;
+const INTEL_BADGE_Y1: usize = 812;
+const INTEL_BADGE_X0: usize = 326;
+const INTEL_BADGE_X1: usize = 360;
+
+const INTEL_POPUP_Y0: usize = 148;
+const INTEL_POPUP_Y1: usize = 206;
+const INTEL_POPUP_X0: usize = 180;
+const INTEL_POPUP_X1: usize = 309;
+
+const CHEST_BADGE_Y0: usize = 326;
+const CHEST_BADGE_Y1: usize = 348;
+const CHEST_BADGE_X0: usize = 36;
+const CHEST_BADGE_X1: usize = 62;
+
+const ROLE_Y0: usize = 22;
+const ROLE_Y1: usize = 52;
+const ROLE_X0: usize = 4;
+const ROLE_X1: usize = 32;
+
+const ABORT_Y0: usize = 340;
+const ABORT_Y1: usize = 530;
+const ABORT_X0: usize = 80;
+const ABORT_X1: usize = 410;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Role {
+    Big,
+    Small,
+    Unknown,
+}
+
+impl Role {
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Big => "大号",
+            Role::Small => "小号",
+            Role::Unknown => "待确认",
+        }
+    }
+}
+
+struct Templates {
+    bottom_nav: Gray,
+    button_3x: Gray,
+    button_3x_video: Gray,
+    button_3x_share: Gray,
+    intel_popup_title: Gray,
+    ad_abort_dialog: Gray,
+}
+
+fn templates() -> &'static Templates {
+    static T: OnceLock<Templates> = OnceLock::new();
+    T.get_or_init(|| Templates {
+        bottom_nav: Gray::from_png_bytes(include_bytes!("../assets/templates/bottom_nav.png"))
+            .expect("bottom_nav template"),
+        button_3x: Gray::from_png_bytes(include_bytes!("../assets/templates/button_3x.png"))
+            .expect("button_3x template"),
+        button_3x_video: Gray::from_png_bytes(include_bytes!(
+            "../assets/templates/button_3x_video.png"
+        ))
+        .expect("button_3x_video template"),
+        button_3x_share: Gray::from_png_bytes(include_bytes!(
+            "../assets/templates/button_3x_share.png"
+        ))
+        .expect("button_3x_share template"),
+        intel_popup_title: Gray::from_png_bytes(include_bytes!(
+            "../assets/templates/intel_popup_title.png"
+        ))
+        .expect("intel_popup_title template"),
+        ad_abort_dialog: Gray::from_png_bytes(include_bytes!(
+            "../assets/templates/ad_abort_dialog.png"
+        ))
+        .expect("ad_abort_dialog template"),
+    })
+}
+
+fn corr(a: &[u8], b: &[u8]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+    let n = a.len() as f64;
+    let mut sa = 0.0f64;
+    let mut sb = 0.0f64;
+    for i in 0..a.len() {
+        sa += a[i] as f64;
+        sb += b[i] as f64;
+    }
+    let ma = sa / n;
+    let mb = sb / n;
+    let mut num = 0.0f64;
+    let mut da = 0.0f64;
+    let mut db = 0.0f64;
+    for i in 0..a.len() {
+        let x = a[i] as f64 - ma;
+        let y = b[i] as f64 - mb;
+        num += x * y;
+        da += x * x;
+        db += y * y;
+    }
+    let denom = (da * db).sqrt();
+    if denom < 1e-6 {
+        0.0
+    } else {
+        num / denom
+    }
+}
+
+fn template_gray_crop(gray: &Gray, x0: usize, y0: usize, x1: usize, y1: usize) -> Gray {
+    gray.crop(x0, y0, x1, y1)
+}
+
+fn match_template_coeff_normed(search: &[f32], sw: usize, sh: usize, templ: &[f32], tw: usize, th: usize) -> f32 {
+    if tw == 0 || th == 0 || sw < tw || sh < th || search.len() != sw * sh || templ.len() != tw * th {
+        return f32::NEG_INFINITY;
+    }
+    let n = (tw * th) as f64;
+    let mut sum_t = 0.0f64;
+    let mut sum_t2 = 0.0f64;
+    for &v in templ {
+        let v = v as f64;
+        sum_t += v;
+        sum_t2 += v * v;
+    }
+    let t_var = sum_t2 - sum_t * sum_t / n;
+    if t_var <= 1e-12 {
+        return f32::NEG_INFINITY;
+    }
+    let iw = sw + 1;
+    let mut integral_sum = vec![0.0f64; iw * (sh + 1)];
+    let mut integral_sq = vec![0.0f64; iw * (sh + 1)];
+    for y in 0..sh {
+        let mut row_sum = 0.0f64;
+        let mut row_sq = 0.0f64;
+        for x in 0..sw {
+            let v = search[y * sw + x] as f64;
+            row_sum += v;
+            row_sq += v * v;
+            let idx = (y + 1) * iw + (x + 1);
+            integral_sum[idx] = integral_sum[y * iw + (x + 1)] + row_sum;
+            integral_sq[idx] = integral_sq[y * iw + (x + 1)] + row_sq;
+        }
+    }
+    let mut best = f32::NEG_INFINITY;
+    for y in 0..=(sh - th) {
+        for x in 0..=(sw - tw) {
+            let x0 = x;
+            let x1 = x + tw;
+            let y0 = y;
+            let y1 = y + th;
+            let s = integral_sum[y1 * iw + x1] - integral_sum[y0 * iw + x1]
+                - integral_sum[y1 * iw + x0]
+                + integral_sum[y0 * iw + x0];
+            let s2 = integral_sq[y1 * iw + x1] - integral_sq[y0 * iw + x1]
+                - integral_sq[y1 * iw + x0]
+                + integral_sq[y0 * iw + x0];
+            let i_var = s2 - s * s / n;
+            if i_var <= 1e-12 {
+                continue;
+            }
+            let mut dot = 0.0f64;
+            for ty in 0..th {
+                let srow = &search[(y + ty) * sw + x..(y + ty) * sw + x + tw];
+                let trow = &templ[ty * tw..(ty + 1) * tw];
+                let mut row_dot = 0.0f32;
+                for i in 0..tw {
+                    row_dot += srow[i] * trow[i];
+                }
+                dot += row_dot as f64;
+            }
+            let num = dot - sum_t * s / n;
+            let corr = (num / (t_var * i_var).sqrt()) as f32;
+            if corr > best {
+                best = corr;
+            }
+        }
+    }
+    best
+}
+
+pub fn canonicalize(image: &Rgb, titlebar_px: usize) -> Result<Rgb, String> {
+    if titlebar_px >= image.height {
+        return Err("窗口内容区为空".into());
+    }
+    let content = image.crop(0, titlebar_px, image.width, image.height);
+    if content.width == 0 || content.height == 0 {
+        return Err("窗口内容区为空".into());
+    }
+    if content.width != CANON_W || content.height != CANON_H {
+        Ok(content.resize_area(CANON_W, CANON_H))
+    } else {
+        Ok(content)
+    }
+}
+
+pub fn capture_canonical(hwnd: isize) -> Result<Rgb, String> {
+    let (image, ok) = win::capture_client(hwnd)?;
+    if !ok {
+        return Err("PrintWindow 截图失败".into());
+    }
+    canonicalize(&image, win::titlebar_height(hwnd).max(0) as usize)
+}
+
+pub fn map_canonical_point(point: (f64, f64), client_w: i32, client_h: i32, titlebar_px: i32) -> (i32, i32) {
+    let content_height = (client_h - titlebar_px).max(1) as f64;
+    let x = (point.0 * client_w as f64 / CANON_W as f64).round() as i32;
+    let y = titlebar_px + (point.1 * content_height / CANON_H as f64).round() as i32;
+    (x, y)
+}
+
+pub fn canonical_to_client(hwnd: isize, point: (f64, f64)) -> (i32, i32) {
+    let (w, h) = win::get_client_size(hwnd);
+    map_canonical_point(point, w, h, win::titlebar_height(hwnd))
+}
+
+pub fn classify_role(image: &Rgb) -> Role {
+    let mut purple = 0usize;
+    let mut total = 0usize;
+    for y in ROLE_Y0..ROLE_Y1.min(image.height) {
+        for x in ROLE_X0..ROLE_X1.min(image.width) {
+            let (r, g, b) = image.get(x, y);
+            let (r, g, b) = (r as i32, g as i32, b as i32);
+            if b > 90 && b > g + 30 && r > g + 15 {
+                purple += 1;
+            }
+            total += 1;
+        }
+    }
+    if total > 0 && purple as f64 / total as f64 > 0.04 {
+        Role::Big
+    } else {
+        Role::Small
+    }
+}
+
+fn nav_roi_gray(image: &Rgb) -> Gray {
+    let gray = image.grayscale();
+    template_gray_crop(&gray, MAIN_NAV_X0, MAIN_NAV_Y0, MAIN_NAV_X1, MAIN_NAV_Y1)
+}
+
+pub fn main_screen_score(image: &Rgb) -> f64 {
+    let t = templates();
+    let roi = nav_roi_gray(image);
+    corr(&t.bottom_nav.data, &roi.data)
+}
+
+pub fn is_main_screen(image: &Rgb) -> bool {
+    if image.width < MAIN_NAV_X1 || image.height < MAIN_NAV_Y1 {
+        return false;
+    }
+    if main_screen_score(image) <= MAIN_NAV_MIN_CORR {
+        return false;
+    }
+    let mut sum = 0.0f64;
+    let mut count = 0usize;
+    for y in MAIN_NAV_Y0..MAIN_NAV_Y1 {
+        for x in MAIN_NAV_X0..MAIN_NAV_X1 {
+            let (r, g, b) = image.get(x, y);
+            sum += (r as f64 + g as f64 + b as f64) / 3.0;
+            count += 1;
+        }
+    }
+    count > 0 && (sum / count as f64) > MAIN_NAV_MIN_BRIGHTNESS
+}
+
+fn mask_from_gray(gray: &Gray, threshold: u8) -> Vec<f32> {
+    gray.data
+        .iter()
+        .map(|&v| if v > threshold { 1.0 } else { 0.0 })
+        .collect()
+}
+
+pub fn has_3x_button(image: &Rgb) -> bool {
+    if image.width <= BUTTON_3X_X1 || image.height <= BUTTON_3X_Y1 {
+        return false;
+    }
+    let sw = BUTTON_3X_X1 - BUTTON_3X_X0;
+    let sh = BUTTON_3X_Y1 - BUTTON_3X_Y0;
+    let mut search = vec![0f32; sw * sh];
+    for y in 0..sh {
+        for x in 0..sw {
+            let (r, g, b) = image.get(BUTTON_3X_X0 + x, BUTTON_3X_Y0 + y);
+            let (r, g, b) = (r as i32, g as i32, b as i32);
+            search[y * sw + x] = if g > 150 && g - r > 50 && g - b > 50 {
+                1.0
+            } else {
+                0.0
+            };
+        }
+    }
+    let t = templates();
+    let templ = mask_from_gray(&t.button_3x, 127);
+    match_template_coeff_normed(&search, sw, sh, &templ, t.button_3x.width, t.button_3x.height)
+        > 0.70
+}
+
+pub fn button_3x_variant(image: &Rgb) -> Option<&'static str> {
+    if image.width <= BUTTON_ICON_X1 || image.height <= BUTTON_ICON_Y1 {
+        return None;
+    }
+    let sw = BUTTON_ICON_X1 - BUTTON_ICON_X0;
+    let sh = BUTTON_ICON_Y1 - BUTTON_ICON_Y0;
+    let mut search = vec![0f32; sw * sh];
+    for y in 0..sh {
+        for x in 0..sw {
+            let (r, g, b) = image.get(BUTTON_ICON_X0 + x, BUTTON_ICON_Y0 + y);
+            let (r, g, b) = (r as i32, g as i32, b as i32);
+            search[y * sw + x] = if r > 130 && g > 170 && b < 120 { 1.0 } else { 0.0 };
+        }
+    }
+    let t = templates();
+    let tv = mask_from_gray(&t.button_3x_video, 127);
+    let ts = mask_from_gray(&t.button_3x_share, 127);
+    let sv = match_template_coeff_normed(
+        &search,
+        sw,
+        sh,
+        &tv,
+        t.button_3x_video.width,
+        t.button_3x_video.height,
+    );
+    let ss = match_template_coeff_normed(
+        &search,
+        sw,
+        sh,
+        &ts,
+        t.button_3x_share.width,
+        t.button_3x_share.height,
+    );
+    if sv.max(ss) < 0.70 {
+        None
+    } else if sv >= ss {
+        Some("video")
+    } else {
+        Some("share")
+    }
+}
+
+pub fn is_ad_done(image: &Rgb) -> bool {
+    if is_main_screen(image) {
+        return false;
+    }
+    ocr::text_is_done(&ocr::pill_text(image))
+}
+
+pub fn is_ad_abort_dialog(image: &Rgb) -> bool {
+    if is_main_screen(image) {
+        return false;
+    }
+    if image.width < ABORT_X1 || image.height < ABORT_Y1 {
+        return false;
+    }
+    let gray = image.grayscale();
+    let search = template_gray_crop(&gray, ABORT_X0, ABORT_Y0, ABORT_X1, ABORT_Y1);
+    let t = templates();
+    let sw = search.width;
+    let sh = search.height;
+    let tw = t.ad_abort_dialog.width;
+    let th = t.ad_abort_dialog.height;
+    if sw < tw || sh < th {
+        return false;
+    }
+    let search_f: Vec<f32> = search.data.iter().map(|&v| v as f32).collect();
+    let templ_f: Vec<f32> = t.ad_abort_dialog.data.iter().map(|&v| v as f32).collect();
+    match_template_coeff_normed(&search_f, sw, sh, &templ_f, tw, th) > 0.70
+}
+
+pub fn is_ad_playing(image: &Rgb) -> bool {
+    !is_main_screen(image) && !has_3x_button(image)
+}
+
+fn rgb_to_hsv_opencv(r: i32, g: i32, b: i32) -> (i32, i32, i32) {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let v = max;
+    let s = if max == 0 { 0 } else { delta * 255 / max };
+    let mut h = if delta == 0 {
+        0
+    } else if max == r {
+        (g - b) * 30 / delta
+    } else if max == g {
+        (b - r) * 30 / delta + 60
+    } else {
+        (r - g) * 30 / delta + 120
+    };
+    if h < 0 {
+        h += 180;
+    }
+    (h, s, v)
+}
+
+pub fn intel_badge_score(image: &Rgb) -> i32 {
+    let mut count = 0i32;
+    for y in INTEL_BADGE_Y0..INTEL_BADGE_Y1.min(image.height) {
+        for x in INTEL_BADGE_X0..INTEL_BADGE_X1.min(image.width) {
+            let (r, g, b) = image.get(x, y);
+            let (r, g, b) = (r as i32, g as i32, b as i32);
+            let (h, s, v) = rgb_to_hsv_opencv(r, g, b);
+            if h <= 7
+                && s >= 150
+                && v >= 35
+                && (r as f64) > 1.7 * g as f64 + 8.0
+                && (r as f64) > 1.7 * b as f64 + 8.0
+            {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+pub fn has_intel_badge(image: &Rgb) -> bool {
+    let score = intel_badge_score(image);
+    score > 60 && score < 450
+}
+
+pub fn intel_popup_score(image: &Rgb) -> f64 {
+    if image.width <= INTEL_POPUP_X1 || image.height <= INTEL_POPUP_Y1 {
+        return 0.0;
+    }
+    let gray = image.grayscale();
+    let search = template_gray_crop(&gray, INTEL_POPUP_X0, INTEL_POPUP_Y0, INTEL_POPUP_X1, INTEL_POPUP_Y1);
+    let t = templates();
+    let sw = search.width;
+    let sh = search.height;
+    let tw = t.intel_popup_title.width;
+    let th = t.intel_popup_title.height;
+    if sw < tw || sh < th {
+        return 0.0;
+    }
+    let search_f: Vec<f32> = search.data.iter().map(|&v| v as f32).collect();
+    let templ_f: Vec<f32> = t.intel_popup_title.data.iter().map(|&v| v as f32).collect();
+    match_template_coeff_normed(&search_f, sw, sh, &templ_f, tw, th).max(0.0) as f64
+}
+
+pub fn is_intel_reward_popup(image: &Rgb) -> bool {
+    if is_main_screen(image) {
+        return false;
+    }
+    intel_popup_score(image) > 0.65
+}
+
+pub fn has_chest(image: &Rgb) -> bool {
+    let mut red = 0i32;
+    for y in CHEST_BADGE_Y0..CHEST_BADGE_Y1.min(image.height) {
+        for x in CHEST_BADGE_X0..CHEST_BADGE_X1.min(image.width) {
+            let (r, g, b) = image.get(x, y);
+            if r > 190 && g < 80 && b < 80 {
+                red += 1;
+            }
+        }
+    }
+    red > 20
+}
+
+pub fn ad_done_text(image: &Rgb) -> String {
+    ocr::pill_text(image)
+}
+
+#[allow(dead_code)]
+pub fn gray_pixel(rgb: (u8, u8, u8)) -> u8 {
+    rgb_to_gray(rgb.0, rgb.1, rgb.2)
+}

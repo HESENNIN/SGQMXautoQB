@@ -1,0 +1,261 @@
+use std::path::PathBuf;
+
+use sanguo_assistant::image::Rgb;
+use sanguo_assistant::vision::{self, Role};
+
+fn load(name: &str) -> Rgb {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join(name);
+    Rgb::load_png(&path).unwrap_or_else(|e| panic!("load {name}: {e}"))
+}
+
+fn copy_roi(dst: &mut Rgb, src: &Rgb, x0: usize, y0: usize, x1: usize, y1: usize) {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let si = (y * src.width + x) * 3;
+            let di = (y * dst.width + x) * 3;
+            dst.data[di..di + 3].copy_from_slice(&src.data[si..si + 3]);
+        }
+    }
+}
+
+fn fill_roi(dst: &mut Rgb, x0: usize, y0: usize, x1: usize, y1: usize, rgb: (u8, u8, u8)) {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y * dst.width + x) * 3;
+            dst.data[i] = rgb.0;
+            dst.data[i + 1] = rgb.1;
+            dst.data[i + 2] = rgb.2;
+        }
+    }
+}
+
+#[test]
+fn role_detection() {
+    assert_eq!(vision::classify_role(&load("main_big.png")), Role::Big);
+    assert_eq!(vision::classify_role(&load("main_big_live.png")), Role::Big);
+    assert_eq!(vision::classify_role(&load("main_small.png")), Role::Small);
+    assert_eq!(vision::classify_role(&load("main_small_tan.png")), Role::Small);
+}
+
+#[test]
+fn main_screen() {
+    assert!(vision::is_main_screen(&load("main_small.png")));
+    assert!(vision::is_main_screen(&load("main_big.png")));
+    assert!(vision::is_main_screen(&load("main_small_victory.png")));
+    assert!(!vision::is_main_screen(&load("chest_page_small.png")));
+    assert!(!vision::is_main_screen(&load("ad_countdown_small.png")));
+    assert!(!vision::is_main_screen(&load("ad_done_a.png")));
+}
+
+#[test]
+fn threefold_button() {
+    assert!(vision::has_3x_button(&load("chest_page_small.png")));
+    assert!(vision::has_3x_button(&load("chest_page_small2.png")));
+    assert!(vision::has_3x_button(&load("chest_page_video.png")));
+    assert!(vision::has_3x_button(&load("chest_page_share.png")));
+    assert!(!vision::has_3x_button(&load("main_small.png")));
+    assert!(!vision::has_3x_button(&load("ad_countdown_small.png")));
+    assert!(!vision::has_3x_button(&load("ad_done_a.png")));
+    assert!(!vision::has_3x_button(&load("ad_colorful_green.png")));
+}
+
+#[test]
+fn threefold_variant() {
+    assert_eq!(vision::button_3x_variant(&load("chest_page_small.png")), Some("video"));
+    assert_eq!(vision::button_3x_variant(&load("chest_page_small2.png")), Some("video"));
+    assert_eq!(vision::button_3x_variant(&load("chest_page_video.png")), Some("video"));
+    assert_eq!(vision::button_3x_variant(&load("chest_page_share.png")), Some("share"));
+    assert_eq!(vision::button_3x_variant(&load("main_small.png")), None);
+    assert_eq!(vision::button_3x_variant(&load("ad_done_a.png")), None);
+}
+
+#[test]
+fn ad_done() {
+    for name in [
+        "ad_done_a.png",
+        "ad_done_b.png",
+        "ad_done_c_clock.png",
+        "ad_done_orange.png",
+        "ad_done_scaled.png",
+        "ad_done_snowy.png",
+        "ad_done_grassy.png",
+        "ad_done_small_font.png",
+    ] {
+        let img = load(name);
+        let text = vision::ad_done_text(&img);
+        assert!(vision::is_ad_done(&img), "{name} should be ad_done, text={text:?}");
+    }
+    for name in [
+        "ad_countdown_snow.png",
+        "ad_snow_bright.png",
+        "ad_bright_white.png",
+        "ad_countdown_small.png",
+        "ad_countdown_bright.png",
+        "main_small.png",
+        "main_big.png",
+        "chest_page_small.png",
+    ] {
+        let img = load(name);
+        let text = vision::ad_done_text(&img);
+        assert!(!vision::is_ad_done(&img), "{name} should not be ad_done, text={text:?}");
+    }
+}
+
+#[test]
+fn ad_playing() {
+    assert!(vision::is_ad_playing(&load("ad_countdown_small.png")));
+    assert!(vision::is_ad_playing(&load("ad_done_a.png")));
+    assert!(!vision::is_ad_playing(&load("main_small.png")));
+    assert!(!vision::is_ad_playing(&load("chest_page_small.png")));
+}
+
+#[test]
+fn intel_badge() {
+    assert!(vision::has_intel_badge(&load("main_big.png")));
+    assert!(!vision::has_intel_badge(&load("main_small.png")));
+    assert!(!vision::has_intel_badge(&load("chest_page_small.png")));
+    assert!(!vision::has_intel_badge(&load("ad_done_a.png")));
+    assert!(!vision::has_intel_badge(&load("intel_false_transition.png")));
+
+    let mut dimmed_big = load("main_big.png");
+    for px in dimmed_big.data.iter_mut() {
+        *px = (*px as f64 * 0.2) as u8;
+    }
+    assert!(vision::has_intel_badge(&dimmed_big));
+
+    let big = load("main_big.png");
+    let mut synthetic_small = load("main_small.png");
+    copy_roi(&mut synthetic_small, &big, 332, 784, 358, 806);
+    assert!(vision::has_intel_badge(&synthetic_small));
+    assert!(vision::is_main_screen(&synthetic_small));
+    let real = load("main_small_intel_real.png");
+    assert!(vision::has_intel_badge(&real));
+    assert_eq!(vision::classify_role(&real), Role::Small);
+
+    let mut red_ad = load("main_small.png");
+    fill_roi(&mut red_ad, 326, 778, 360, 812, (255, 0, 0));
+    assert!(!vision::has_intel_badge(&red_ad));
+}
+
+#[test]
+fn ad_abort_dialog() {
+    let dialog = load("ad_abort_dialog.png");
+    assert!(vision::is_ad_abort_dialog(&dialog));
+    assert!(!vision::is_ad_done(&dialog));
+    for name in [
+        "main_small.png",
+        "main_big.png",
+        "chest_page_small.png",
+        "ad_done_a.png",
+        "ad_done_scaled.png",
+        "ad_countdown_small.png",
+        "ad_countdown_bright.png",
+        "ad_bright_white.png",
+        "ad_snow_bright.png",
+        "intel_reward_popup.png",
+    ] {
+        let img = load(name);
+        assert!(!vision::is_ad_abort_dialog(&img), "{name} should not match abort dialog");
+    }
+}
+
+#[test]
+fn intel_reward_popup() {
+    let popup = load("intel_reward_popup.png");
+    assert!(vision::is_intel_reward_popup(&popup));
+    assert!(!vision::is_main_screen(&popup));
+    assert!(!vision::has_3x_button(&popup));
+    assert!(!vision::is_ad_done(&popup));
+    for name in [
+        "main_small.png",
+        "main_big.png",
+        "main_small_intel_real.png",
+        "chest_page_small.png",
+        "ad_done_a.png",
+        "ad_countdown_small.png",
+        "ad_colorful_green.png",
+        "intel_false_transition.png",
+    ] {
+        let img = load(name);
+        let score = vision::intel_popup_score(&img);
+        assert!(
+            !vision::is_intel_reward_popup(&img),
+            "{name} should not match intel popup, score={score}"
+        );
+    }
+}
+
+#[test]
+fn chest_available() {
+    assert!(vision::has_chest(&load("main_small.png")));
+    assert!(vision::has_chest(&load("main_big.png")));
+    assert!(!vision::has_chest(&load("ad_done_a.png")));
+}
+
+#[test]
+fn point_mapping() {
+    assert_eq!(vision::map_canonical_point(vision::CHEST_POINT, 488, 910, 44), (30, 396));
+    assert_eq!(
+        vision::map_canonical_point(vision::CLAIM_3X_POINT, 488, 910, 44),
+        (244, 663)
+    );
+    assert_eq!(
+        vision::map_canonical_point(vision::AD_CLOSE_POINT, 488, 910, 44),
+        (460, 68)
+    );
+    assert_eq!(vision::map_canonical_point(vision::CHEST_POINT, 469, 878, 44), (29, 383));
+    assert_eq!(
+        vision::map_canonical_point(vision::AD_ABORT_CONTINUE_POINT, 488, 910, 44),
+        (320, 521)
+    );
+}
+
+#[test]
+fn scaled_window_canonicalization() {
+    for name in [
+        "main_small.png",
+        "chest_page_small.png",
+        "chest_page_share.png",
+        "ad_done_c_clock.png",
+        "intel_reward_popup.png",
+        "main_small_intel_real.png",
+    ] {
+        let content = load(name);
+        let scaled = content.resize_bilinear(610, 1082);
+        let mut canvas = Rgb::new(610, 44 + 1082);
+        for px in canvas.data.iter_mut() {
+            *px = 255;
+        }
+        let top = 44 * 610 * 3;
+        canvas.data[top..top + scaled.data.len()].copy_from_slice(&scaled.data);
+        let canonical = vision::canonicalize(&canvas, 44).unwrap();
+        assert_eq!((canonical.width, canonical.height), (488, 866));
+        match name {
+            "main_small.png" => {
+                assert!(vision::is_main_screen(&canonical));
+                assert_eq!(vision::classify_role(&canonical), Role::Small);
+            }
+            "chest_page_small.png" => {
+                assert!(vision::has_3x_button(&canonical));
+                assert_eq!(vision::button_3x_variant(&canonical), Some("video"));
+            }
+            "chest_page_share.png" => {
+                assert!(vision::has_3x_button(&canonical));
+                assert_eq!(vision::button_3x_variant(&canonical), Some("share"));
+            }
+            "intel_reward_popup.png" => {
+                assert!(vision::is_intel_reward_popup(&canonical));
+            }
+            "main_small_intel_real.png" => {
+                assert!(vision::is_main_screen(&canonical));
+                assert!(vision::has_intel_badge(&canonical));
+            }
+            _ => {
+                assert!(vision::is_ad_done(&canonical));
+            }
+        }
+    }
+}
