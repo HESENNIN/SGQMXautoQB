@@ -209,7 +209,7 @@ impl UiState {
             font_status,
             font_log,
             overrides: HashMap::new(),
-            role_cache: HashMap::new(),
+            role_cache: scanner::load_role_cache(),
             worker: None,
             tx,
             rx,
@@ -717,6 +717,7 @@ impl UiState {
         self.worker = Some(WorkerHandle::start(
             self.overrides.clone(),
             sources,
+            self.role_cache.clone(),
             self.tx.clone(),
         ));
         self.update_controls();
@@ -797,7 +798,13 @@ impl UiState {
     }
 
     fn refresh_windows(&mut self) {
+        let before = self.role_cache.clone();
         let statuses = scanner::scan_windows(&self.overrides, &mut self.role_cache);
+        let active: Vec<isize> = statuses.iter().map(|item| item.window.hwnd).collect();
+        self.role_cache.retain(|hwnd, _| active.contains(hwnd));
+        if self.role_cache != before {
+            let _ = scanner::save_role_cache(&self.role_cache);
+        }
         let small_count = statuses
             .iter()
             .filter(|item| item.effective_role == Role::Small)

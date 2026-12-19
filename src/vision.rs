@@ -373,11 +373,27 @@ pub fn button_3x_variant(image: &Rgb) -> Option<&'static str> {
     }
 }
 
+fn ad_status_fallback_text(image: &Rgb) -> String {
+    if image.width < 140 || image.height < 32 {
+        return String::new();
+    }
+    let crop = image.crop(70, 10, 140, 32);
+    let gray_rgb = crop.grayscale().to_rgb();
+    ocr::recognize_line(&gray_rgb).unwrap_or_default()
+}
+
 pub fn is_ad_done(image: &Rgb) -> bool {
     if is_main_screen(image) {
         return false;
     }
-    ocr::text_is_done(&ocr::pill_text(image))
+    let primary = ocr::pill_text(image);
+    if ocr::text_is_done(&primary) {
+        return true;
+    }
+    if primary.chars().any(|c| c.is_numeric()) || primary.contains('秒') {
+        return false;
+    }
+    ocr::text_is_done(&ad_status_fallback_text(image))
 }
 
 pub fn is_ad_abort_dialog(image: &Rgb) -> bool {

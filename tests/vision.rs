@@ -85,6 +85,7 @@ fn ad_done() {
         "ad_done_snowy.png",
         "ad_done_grassy.png",
         "ad_done_small_font.png",
+        "ad_done_faint_snow.png",
     ] {
         let img = load(name);
         let text = vision::ad_done_text(&img);

@@ -91,6 +91,7 @@ impl WorkerHandle {
     pub fn start(
         overrides: HashMap<isize, Role>,
         sources: SourceSelection,
+        initial_role_cache: HashMap<isize, Role>,
         tx: Sender<WorkerEvent>,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -100,7 +101,7 @@ impl WorkerHandle {
         let join = thread::spawn(move || {
             let tx_panic = tx.clone();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_worker(overrides, sources, stop2, cont2, tx);
+                run_worker(overrides, sources, initial_role_cache, stop2, cont2, tx);
             }));
             if result.is_err() {
                 let _ = tx_panic.send(WorkerEvent::Log("程序发生异常，已暂停".into()));
@@ -149,6 +150,7 @@ struct Worker {
     cont: Arc<AtomicBool>,
     tx: Sender<WorkerEvent>,
     overrides: HashMap<isize, Role>,
+    role_cache: HashMap<isize, Role>,
     sources: SourceSelection,
     source_order: Vec<AdSource>,
     next_source: usize,
@@ -339,8 +341,7 @@ impl Worker {
             DAILY_BOOST_LIMIT
         ));
         self.emit_state(RunState::Running, "正在扫描游戏窗口…");
-        let mut role_cache = HashMap::new();
-        let statuses = scanner::scan_windows(&self.overrides, &mut role_cache);
+        let statuses = scanner::scan_windows(&self.overrides, &mut self.role_cache);
         let targets: Vec<GameWindow> = statuses
             .into_iter()
             .filter(|item| item.effective_role == Role::Small)
@@ -1082,6 +1083,7 @@ impl Worker {
 fn run_worker(
     overrides: HashMap<isize, Role>,
     sources: SourceSelection,
+    role_cache: HashMap<isize, Role>,
     stop: Arc<AtomicBool>,
     cont: Arc<AtomicBool>,
     tx: Sender<WorkerEvent>,
@@ -1093,6 +1095,7 @@ fn run_worker(
         cont,
         tx,
         overrides,
+        role_cache,
         sources,
         source_order,
         next_source: 0,

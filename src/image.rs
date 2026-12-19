@@ -202,6 +202,16 @@ impl Gray {
         self.data[y * self.width + x]
     }
 
+    pub fn to_rgb(&self) -> Rgb {
+        let mut out = Rgb::new(self.width, self.height);
+        for (i, &g) in self.data.iter().enumerate() {
+            out.data[i * 3] = g;
+            out.data[i * 3 + 1] = g;
+            out.data[i * 3 + 2] = g;
+        }
+        out
+    }
+
     pub fn crop(&self, x0: usize, y0: usize, x1: usize, y1: usize) -> Gray {
         let x0 = x0.min(self.width);
         let x1 = x1.min(self.width).max(x0);

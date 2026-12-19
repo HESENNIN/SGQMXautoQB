@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
 
 use crate::vision::{self, Role};
 use crate::win::{self, GameWindow};
@@ -54,4 +56,55 @@ pub fn scan_windows(
         });
     }
     results
+}
+
+fn roles_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("SanguoAssistant").join("roles.txt")
+}
+
+pub fn load_role_cache() -> HashMap<isize, Role> {
+    let mut cache = HashMap::new();
+    let Ok(text) = fs::read_to_string(roles_path()) else {
+        return cache;
+    };
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let Ok(hwnd) = key.trim().parse::<isize>() else {
+            continue;
+        };
+        match value.trim() {
+            "大号" => {
+                cache.insert(hwnd, Role::Big);
+            }
+            "小号" => {
+                cache.insert(hwnd, Role::Small);
+            }
+            _ => {}
+        }
+    }
+    cache
+}
+
+pub fn save_role_cache(cache: &HashMap<isize, Role>) -> Result<(), String> {
+    let path = roles_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut entries: Vec<(isize, Role)> = cache
+        .iter()
+        .filter(|(_, role)| matches!(role, Role::Big | Role::Small))
+        .map(|(hwnd, role)| (*hwnd, *role))
+        .collect();
+    entries.sort_by_key(|(hwnd, _)| *hwnd);
+    let mut text = String::new();
+    for (hwnd, role) in entries {
+        text.push_str(&format!("{}={}
+", hwnd, role.label()));
+    }
+    fs::write(path, text).map_err(|e| e.to_string())
 }
