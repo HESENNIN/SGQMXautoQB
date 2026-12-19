@@ -159,6 +159,10 @@ class DetectorTests(unittest.TestCase):
             vision.map_canonical_point(vision.CHEST_POINT, 469, 878, 44),
             (29, 383),
         )
+        self.assertEqual(
+            vision.map_canonical_point(vision.AD_ABORT_CONTINUE_POINT, 488, 910, 44),
+            (320, 521),
+        )
 
     def test_scaled_window_canonicalization(self) -> None:
         from PIL import Image

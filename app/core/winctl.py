@@ -174,3 +174,18 @@ def post_click(hwnd: int, client_x: int, client_y: int, hold: float = 0.05) -> N
     win32gui.PostMessage(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lparam)
     time.sleep(hold)
     win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, lparam)
+
+
+def temporary_foreground_click(hwnd: int, client_x: int, client_y: int) -> None:
+    previous = win32gui.GetForegroundWindow()
+    try:
+        win32gui.SetForegroundWindow(hwnd)
+        time.sleep(0.2)
+        post_click(hwnd, client_x, client_y)
+        time.sleep(0.15)
+    finally:
+        if previous and previous != hwnd and is_window(previous):
+            try:
+                win32gui.SetForegroundWindow(previous)
+            except Exception:
+                pass

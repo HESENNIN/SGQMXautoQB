@@ -330,34 +330,37 @@ class AutomationWorker(QThread):
                 raise _Attention("广告未能开始（已重试 1 次），请人工查看")
             raise _Attention("点击三倍领取后未识别到广告画面，请人工查看")
 
-        image = self._wait_until_stable(
-            win,
-            lambda img: (
-                vision.is_ad_done(img)
-                or vision.is_main_screen(img)
-                or vision.has_3x_button(img)
-                or vision.is_ad_abort_dialog(img)
-            ),
-            90.0,
-        )
-        if image is None:
-            current = self._capture(win)
-            if vision.is_ad_done(current):
+        while True:
+            image = self._wait_until_stable(
+                win,
+                lambda img: (
+                    vision.is_ad_done(img)
+                    or vision.is_main_screen(img)
+                    or vision.has_3x_button(img)
+                    or vision.is_ad_abort_dialog(img)
+                ),
+                90.0,
+            )
+            if image is None:
+                current = self._capture(win)
+                if vision.is_ad_done(current):
+                    self._close_ad_and_return_main(win)
+                    return
+                if vision.is_main_screen(current):
+                    return
+                raise _Attention("广告在 90 秒内未完成，请人工查看")
+            if vision.is_ad_done(image):
+                self._log("广告显示已获得奖励")
                 self._close_ad_and_return_main(win)
                 return
-            if vision.is_main_screen(current):
+            if vision.is_main_screen(image):
+                self._log("广告已自动关闭")
                 return
-            raise _Attention("广告在 90 秒内未完成，请人工查看")
-        if vision.is_ad_done(image):
-            self._log("广告显示已获得奖励")
-            self._close_ad_and_return_main(win)
-        elif vision.is_main_screen(image):
-            self._log("广告已自动关闭")
-        elif vision.is_ad_abort_dialog(image):
-            raise _Attention(
-                "检测到广告未看完确认弹窗：请手动点击弹窗中的「继续」看完广告，或「放弃」退出；回到游戏主界面后点击继续"
-            )
-        else:
+            if vision.is_ad_abort_dialog(image):
+                if not self._auto_continue_ad(win):
+                    raise _Attention("自动点击广告确认弹窗的「继续」失败，请人工处理")
+                self._log("已点击「继续」，继续等待广告完成…")
+                continue
             raise _Attention("广告未完成即结束并返回开箱页，请人工查看")
 
     def _claim_intel_popup(self, win: winctl.GameWindow):
@@ -373,9 +376,31 @@ class AutomationWorker(QThread):
             raise _Attention("点击领取南蛮情报后未返回主界面，请人工查看")
         return image
 
+    def _auto_continue_ad(self, win: winctl.GameWindow) -> bool:
+        self._log("检测到广告未看完确认弹窗，自动点击「继续」")
+        self._emit_state(RunState.RUNNING, "点击「继续」恢复观看广告")
+        for _ in range(2):
+            self._click(win, vision.AD_ABORT_CONTINUE_POINT)
+            if self._dialog_gone(win):
+                return True
+        x, y = vision.canonical_to_client(win.hwnd, vision.AD_ABORT_CONTINUE_POINT)
+        winctl.temporary_foreground_click(win.hwnd, x, y)
+        return self._dialog_gone(win)
+
+    def _dialog_gone(self, win: winctl.GameWindow, timeout: float = 1.5) -> bool:
+        started = time.monotonic()
+        while time.monotonic() - started < timeout:
+            if self._stop_event.is_set():
+                raise _Stopped()
+            image = self._capture(win)
+            if not vision.is_ad_abort_dialog(image):
+                return True
+            time.sleep(0.15)
+        return False
+
     def _close_ad_and_return_main(self, win: winctl.GameWindow) -> None:
         self._emit_state(RunState.RUNNING, "点击关闭广告，返回主界面")
-        for attempt in (1, 2):
+        for attempt in range(1, 5):
             self._click(win, vision.AD_CLOSE_POINT)
             image = self._wait_until_stable(
                 win,
@@ -387,15 +412,35 @@ class AutomationWorker(QThread):
                 ),
                 10.0,
             )
-            if image is not None:
-                if vision.is_ad_abort_dialog(image):
-                    raise _Attention(
-                        "点击关闭时广告尚未结束，出现确认弹窗：请手动点击「继续」看完广告并回到游戏主界面后点击继续"
-                    )
+            if image is None:
+                current = self._capture(win)
+                if vision.is_ad_done(current) and attempt == 1:
+                    self._log("关闭按钮未生效，重试点击关闭")
+                    continue
+                raise _Attention("关闭广告后未回到主界面，请人工查看")
+            if vision.is_ad_abort_dialog(image):
+                self._log("点击关闭时广告尚未结束，自动点击「继续」")
+                if not self._auto_continue_ad(win):
+                    raise _Attention("自动点击「继续」失败，请手动处理广告确认弹窗并回到游戏主界面后点击继续")
+                self._log("已点击「继续」，等待广告完成…")
+                done_image = self._wait_until_stable(
+                    win,
+                    lambda img: (
+                        vision.is_ad_done(img)
+                        or vision.is_main_screen(img)
+                        or vision.is_ad_abort_dialog(img)
+                    ),
+                    90.0,
+                )
+                if done_image is None:
+                    raise _Attention("恢复广告后在 90 秒内未完成，请人工查看")
+                if vision.is_ad_done(done_image):
+                    self._log("广告显示已获得奖励")
+                    continue
+                if vision.is_ad_abort_dialog(done_image):
+                    if not self._auto_continue_ad(win):
+                        raise _Attention("自动点击「继续」失败，请人工处理广告确认弹窗后点击继续")
+                    continue
                 return
-            current = self._capture(win)
-            if vision.is_ad_done(current) and attempt == 1:
-                self._log("关闭按钮未生效，重试点击关闭")
-                continue
-            raise _Attention("关闭广告后未回到主界面，请人工查看")
-        raise _Attention("关闭广告后未回到主界面（已重试 1 次）")
+            return
+        raise _Attention("多次尝试关闭广告仍未回到主界面，请人工查看")
