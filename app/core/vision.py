@@ -144,7 +144,7 @@ def ad_done_metrics(image: np.ndarray) -> tuple[float, float]:
     _, max_val, _, max_loc = cv2.minMaxLoc(result)
     x = max_loc[0] + 4
     y = max_loc[1] + 4
-    left_white = float(white_mask[y + 4 : y + 20, max(0, x - 14) : x].sum())
+    left_white = float(white_mask[y + 4 : y + 20, max(0, x - 22) : x].sum())
     return float(max_val), left_white
 
 
@@ -156,7 +156,15 @@ def is_ad_done(image: np.ndarray) -> bool:
     if is_main_screen(image):
         return False
     full, left_white = ad_done_metrics(image)
-    return full > 0.80 and left_white <= 35.0
+    return full > 0.80 and left_white <= 60.0
+
+
+def is_ad_abort_dialog(image: np.ndarray) -> bool:
+    if is_main_screen(image):
+        return False
+    roi = image[358:510, 96:395]
+    white_ratio = float((roi.min(axis=2) > 200).mean())
+    return white_ratio > 0.80
 
 
 def is_ad_playing(image: np.ndarray) -> bool:

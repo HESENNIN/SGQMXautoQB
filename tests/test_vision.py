@@ -40,6 +40,7 @@ class DetectorTests(unittest.TestCase):
         cls.chest_page_video = load("chest_page_video.png")
         cls.chest_page_share = load("chest_page_share.png")
         cls.ad_done_scaled = load("ad_done_scaled.png")
+        cls.ad_abort_dialog = load("ad_abort_dialog.png")
 
     def test_role_detection(self) -> None:
         self.assertEqual(vision.classify_role(self.main_big), Role.BIG)
@@ -103,6 +104,21 @@ class DetectorTests(unittest.TestCase):
         self.assertTrue(vision.is_main_screen(synthetic_small))
         self.assertTrue(vision.has_intel_badge(self.main_small_intel_real))
         self.assertEqual(vision.classify_role(self.main_small_intel_real), Role.SMALL)
+
+    def test_ad_abort_dialog(self) -> None:
+        self.assertTrue(vision.is_ad_abort_dialog(self.ad_abort_dialog))
+        self.assertFalse(vision.is_ad_done(self.ad_abort_dialog))
+        for negative in (
+            self.main_small,
+            self.main_big,
+            self.chest_page,
+            self.ad_done_a,
+            self.ad_done_scaled,
+            self.ad_countdown,
+            self.ad_countdown_bright,
+            self.intel_popup,
+        ):
+            self.assertFalse(vision.is_ad_abort_dialog(negative))
 
     def test_intel_reward_popup(self) -> None:
         self.assertTrue(vision.is_intel_reward_popup(self.intel_popup))

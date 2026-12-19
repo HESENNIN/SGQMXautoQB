@@ -336,6 +336,7 @@ class AutomationWorker(QThread):
                 vision.is_ad_done(img)
                 or vision.is_main_screen(img)
                 or vision.has_3x_button(img)
+                or vision.is_ad_abort_dialog(img)
             ),
             90.0,
         )
@@ -352,6 +353,10 @@ class AutomationWorker(QThread):
             self._close_ad_and_return_main(win)
         elif vision.is_main_screen(image):
             self._log("广告已自动关闭")
+        elif vision.is_ad_abort_dialog(image):
+            raise _Attention(
+                "检测到广告未看完确认弹窗：请手动点击弹窗中的「继续」看完广告，或「放弃」退出；回到游戏主界面后点击继续"
+            )
         else:
             raise _Attention("广告未完成即结束并返回开箱页，请人工查看")
 
@@ -378,10 +383,15 @@ class AutomationWorker(QThread):
                     vision.is_main_screen(img)
                     or vision.has_intel_badge(img)
                     or vision.is_intel_reward_popup(img)
+                    or vision.is_ad_abort_dialog(img)
                 ),
                 10.0,
             )
             if image is not None:
+                if vision.is_ad_abort_dialog(image):
+                    raise _Attention(
+                        "点击关闭时广告尚未结束，出现确认弹窗：请手动点击「继续」看完广告并回到游戏主界面后点击继续"
+                    )
                 return
             current = self._capture(win)
             if vision.is_ad_done(current) and attempt == 1:
