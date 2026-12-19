@@ -58,7 +58,7 @@ fn preprocess(crop: &Rgb) -> Vec<f32> {
     input
 }
 
-fn recognize_crop(crop: &Rgb) -> Result<String, String> {
+pub fn recognize_line(crop: &Rgb) -> Result<String, String> {
     let input = preprocess(crop);
     let tensor = tract_ndarray::Array4::from_shape_vec((1, 3, 48, 320), input)
         .map_err(|e| format!("OCR 输入构造失败：{e}"))?;
@@ -112,7 +112,7 @@ pub fn pill_text(image: &Rgb) -> String {
             }
         }
     }
-    let text = match recognize_crop(&crop) {
+    let text = match recognize_line(&crop) {
         Ok(text) => text,
         Err(err) => {
             eprintln!("{err}");

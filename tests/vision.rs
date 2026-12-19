@@ -56,6 +56,7 @@ fn threefold_button() {
     assert!(vision::has_3x_button(&load("chest_page_small2.png")));
     assert!(vision::has_3x_button(&load("chest_page_video.png")));
     assert!(vision::has_3x_button(&load("chest_page_share.png")));
+    assert!(vision::has_3x_button(&load("chest_page_blue.png")));
     assert!(!vision::has_3x_button(&load("main_small.png")));
     assert!(!vision::has_3x_button(&load("ad_countdown_small.png")));
     assert!(!vision::has_3x_button(&load("ad_done_a.png")));
@@ -68,6 +69,7 @@ fn threefold_variant() {
     assert_eq!(vision::button_3x_variant(&load("chest_page_small2.png")), Some("video"));
     assert_eq!(vision::button_3x_variant(&load("chest_page_video.png")), Some("video"));
     assert_eq!(vision::button_3x_variant(&load("chest_page_share.png")), Some("share"));
+    assert_eq!(vision::button_3x_variant(&load("chest_page_blue.png")), Some("video"));
     assert_eq!(vision::button_3x_variant(&load("main_small.png")), None);
     assert_eq!(vision::button_3x_variant(&load("ad_done_a.png")), None);
 }
@@ -200,7 +202,7 @@ fn point_mapping() {
     assert_eq!(vision::map_canonical_point(vision::CHEST_POINT, 488, 910, 44), (30, 396));
     assert_eq!(
         vision::map_canonical_point(vision::CLAIM_3X_POINT, 488, 910, 44),
-        (244, 663)
+        (244, 631)
     );
     assert_eq!(
         vision::map_canonical_point(vision::AD_CLOSE_POINT, 488, 910, 44),
@@ -257,5 +259,44 @@ fn scaled_window_canonicalization() {
                 assert!(vision::is_ad_done(&canonical));
             }
         }
+    }
+}
+
+#[test]
+fn timer_text_parsing() {
+    assert_eq!(vision::parse_timer_seconds("1:02:51"), Some(3771));
+    assert_eq!(vision::parse_timer_seconds("2:04+19"), Some(7459));
+    assert_eq!(vision::parse_timer_seconds("2-29:12"), Some(8952));
+    assert_eq!(vision::parse_timer_seconds("27:54"), Some(1674));
+    assert_eq!(vision::parse_timer_seconds("2:59:59"), Some(10799));
+    assert_eq!(vision::parse_timer_seconds("3:00:00"), Some(10800));
+    assert_eq!(vision::parse_timer_seconds("3：00：00"), Some(10800));
+    assert_eq!(vision::parse_timer_seconds("2:23017"), None);
+    assert_eq!(vision::parse_timer_seconds("M"), None);
+    assert_eq!(vision::parse_timer_seconds("N1:1"), None);
+    assert_eq!(vision::parse_timer_seconds(""), None);
+    assert!(!vision::is_boost_timer_blocked(None));
+    assert!(!vision::is_boost_timer_blocked(Some(10799)));
+    assert!(vision::is_boost_timer_blocked(Some(10800)));
+    assert_eq!(vision::format_timer_seconds(3771), "1:02:51");
+    assert_eq!(vision::format_timer_seconds(1674), "27:54");
+}
+
+#[test]
+fn boost_timer_ocr() {
+    use vision::BoostKind::{Exp, Money};
+    let cases: [(&str, Option<u64>, Option<u64>); 7] = [
+        ("main_small.png", Some(8952), Some(10745)),
+        ("main_big.png", Some(1561), Some(2475)),
+        ("main_big_live.png", None, Some(7459)),
+        ("main_small_tan.png", None, Some(1009)),
+        ("main_small_victory.png", Some(8597), Some(10390)),
+        ("main_small_intel_real.png", Some(6151), Some(7942)),
+        ("main_small_boost_blue.png", Some(4766), Some(3269)),
+    ];
+    for (name, exp, money) in cases {
+        let img = load(name);
+        assert_eq!(vision::boost_timer_seconds(&img, Exp), exp, "{name} exp timer");
+        assert_eq!(vision::boost_timer_seconds(&img, Money), money, "{name} money timer");
     }
 }

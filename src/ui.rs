@@ -33,7 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 
-use crate::automation::{RunState, WorkerEvent, WorkerHandle};
+use crate::automation::{RunState, SourceSelection, WorkerEvent, WorkerHandle};
 use crate::logging;
 use crate::scanner;
 use crate::vision::Role;
@@ -44,6 +44,9 @@ const TIMER_EVENTS: usize = 1;
 const TIMER_SCAN: usize = 2;
 const WM_TRAYICON: u32 = WM_APP + 1;
 const TRAY_ID: u32 = 1;
+const BS_AUTOCHECKBOX: u32 = 0x0003;
+const BM_GETCHECK: u32 = 0x00F0;
+const BM_SETCHECK: u32 = 0x00F1;
 
 const ID_STATUS: i32 = 101;
 const ID_HINT: i32 = 102;
@@ -52,6 +55,10 @@ const ID_LIST: i32 = 104;
 const ID_OVERRIDE_LABEL: i32 = 105;
 const ID_OVERRIDE: i32 = 106;
 const ID_HINT2: i32 = 107;
+const ID_SRC_LABEL: i32 = 110;
+const ID_SRC_CHEST: i32 = 111;
+const ID_SRC_EXP: i32 = 112;
+const ID_SRC_MONEY: i32 = 113;
 const ID_START: i32 = 201;
 const ID_PAUSE: i32 = 202;
 const ID_STOP: i32 = 203;
@@ -331,12 +338,45 @@ impl UiState {
             create_child(
                 hwnd,
                 hinst,
+                "STATIC",
+                "广告来源：",
+                base_static,
+                0,
+                14,
+                240,
+                80,
+                22,
+                ID_SRC_LABEL,
+            );
+            for (text, id, x) in [
+                ("开宝箱", ID_SRC_CHEST, 98),
+                ("3倍经验", ID_SRC_EXP, 186),
+                ("3倍金钱", ID_SRC_MONEY, 280),
+            ] {
+                let check = create_child(
+                    hwnd,
+                    hinst,
+                    "BUTTON",
+                    text,
+                    WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+                    0,
+                    x,
+                    240,
+                    90,
+                    22,
+                    id,
+                );
+                SendMessageW(check, BM_SETCHECK, 1, 0);
+            }
+            create_child(
+                hwnd,
+                hinst,
                 "BUTTON",
                 "开始",
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
                 0,
                 14,
-                240,
+                270,
                 90,
                 30,
                 ID_START,
@@ -349,7 +389,7 @@ impl UiState {
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
                 0,
                 114,
-                240,
+                270,
                 100,
                 30,
                 ID_PAUSE,
@@ -362,7 +402,7 @@ impl UiState {
                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
                 0,
                 224,
-                240,
+                270,
                 90,
                 30,
                 ID_STOP,
@@ -375,7 +415,7 @@ impl UiState {
                 base_static,
                 0,
                 14,
-                280,
+                310,
                 300,
                 20,
                 ID_LOG_LABEL,
@@ -394,9 +434,9 @@ impl UiState {
                     | (ES_AUTOVSCROLL as u32),
                 0,
                 14,
-                302,
+                332,
                 600,
-                260,
+                240,
                 ID_LOG,
             );
             for id in [
@@ -407,6 +447,10 @@ impl UiState {
                 ID_OVERRIDE_LABEL,
                 ID_OVERRIDE,
                 ID_HINT2,
+                ID_SRC_LABEL,
+                ID_SRC_CHEST,
+                ID_SRC_EXP,
+                ID_SRC_MONEY,
                 ID_START,
                 ID_PAUSE,
                 ID_STOP,
@@ -454,7 +498,12 @@ impl UiState {
             place(ID_OVERRIDE, m + 156, y, 190, 220);
             y += 30;
             place(ID_HINT2, m, y, content_w, 20);
-            y += 26;
+            y += 24;
+            place(ID_SRC_LABEL, m, y + 2, 80, 22);
+            place(ID_SRC_CHEST, m + 84, y, 86, 22);
+            place(ID_SRC_EXP, m + 174, y, 96, 22);
+            place(ID_SRC_MONEY, m + 274, y, 96, 22);
+            y += 28;
             place(ID_START, m, y, 90, 30);
             place(ID_PAUSE, m + 100, y, 100, 30);
             place(ID_STOP, m + 210, y, 90, 30);
@@ -634,6 +683,22 @@ impl UiState {
                 RunState::Running | RunState::Paused | RunState::Attention
             );
             EnableWindow(stop, if stoppable { 1 } else { 0 });
+            let editable = matches!(self.run_state, RunState::Idle | RunState::Done);
+            for id in [ID_SRC_CHEST, ID_SRC_EXP, ID_SRC_MONEY] {
+                let ctrl = self.child(id);
+                if !ctrl.is_null() {
+                    EnableWindow(ctrl, if editable { 1 } else { 0 });
+                }
+            }
+        }
+    }
+
+    fn selected_sources(&self) -> SourceSelection {
+        let checked = |id: i32| unsafe { SendMessageW(self.child(id), BM_GETCHECK, 0, 0) == 1 };
+        SourceSelection {
+            chest: checked(ID_SRC_CHEST),
+            exp: checked(ID_SRC_EXP),
+            money: checked(ID_SRC_MONEY),
         }
     }
 
@@ -641,9 +706,19 @@ impl UiState {
         if self.worker.is_some() {
             return;
         }
+        let sources = self.selected_sources();
+        if !sources.any() {
+            self.append_log("请至少勾选一个广告来源");
+            self.on_state_changed(RunState::Idle, "请至少勾选一个广告来源");
+            return;
+        }
         self.append_log("—— 开始运行 ——");
         self.on_state_changed(RunState::Running, "正在启动…");
-        self.worker = Some(WorkerHandle::start(self.overrides.clone(), self.tx.clone()));
+        self.worker = Some(WorkerHandle::start(
+            self.overrides.clone(),
+            sources,
+            self.tx.clone(),
+        ));
         self.update_controls();
     }
 

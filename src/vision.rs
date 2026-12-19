@@ -8,10 +8,16 @@ pub const CANON_W: usize = 488;
 pub const CANON_H: usize = 866;
 
 pub const CHEST_POINT: (f64, f64) = (30.0, 352.0);
-pub const CLAIM_3X_POINT: (f64, f64) = (244.0, 619.0);
+pub const CLAIM_3X_POINT: (f64, f64) = (244.0, 587.0);
 pub const AD_CLOSE_POINT: (f64, f64) = (460.0, 24.0);
 pub const AD_ABORT_CONTINUE_POINT: (f64, f64) = (320.0, 477.0);
 pub const INTEL_CLAIM_POINT: (f64, f64) = (245.0, 583.0);
+pub const BOOST_EXP_POINT: (f64, f64) = (30.0, 460.0);
+pub const BOOST_MONEY_POINT: (f64, f64) = (30.0, 522.0);
+pub const BOOST_TIMER_LIMIT_SECS: u64 = 3 * 3600;
+
+const EXP_TIMER_CROPS: [(usize, usize, usize, usize); 2] = [(6, 483, 58, 498), (10, 484, 54, 497)];
+const MONEY_TIMER_CROPS: [(usize, usize, usize, usize); 2] = [(8, 541, 60, 560), (6, 543, 58, 558)];
 
 const MAIN_NAV_Y0: usize = 755;
 const MAIN_NAV_Y1: usize = 866;
@@ -335,9 +341,8 @@ pub fn button_3x_variant(image: &Rgb) -> Option<&'static str> {
     let mut search = vec![0f32; sw * sh];
     for y in 0..sh {
         for x in 0..sw {
-            let (r, g, b) = image.get(BUTTON_ICON_X0 + x, BUTTON_ICON_Y0 + y);
-            let (r, g, b) = (r as i32, g as i32, b as i32);
-            search[y * sw + x] = if r > 130 && g > 170 && b < 120 { 1.0 } else { 0.0 };
+            let (_r, g, _b) = image.get(BUTTON_ICON_X0 + x, BUTTON_ICON_Y0 + y);
+            search[y * sw + x] = if g > 190 { 1.0 } else { 0.0 };
         }
     }
     let t = templates();
@@ -484,6 +489,116 @@ pub fn has_chest(image: &Rgb) -> bool {
         }
     }
     red > 20
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum BoostKind {
+    Exp,
+    Money,
+}
+
+impl BoostKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            BoostKind::Exp => "3倍经验",
+            BoostKind::Money => "3倍金钱",
+        }
+    }
+}
+
+fn ocr_crop_box(image: &Rgb, b: (usize, usize, usize, usize)) -> String {
+    if image.width < b.2 || image.height < b.3 {
+        return String::new();
+    }
+    let crop = image.crop(b.0, b.1, b.2, b.3);
+    ocr::recognize_line(&crop).unwrap_or_default()
+}
+
+pub fn boost_timer_seconds(image: &Rgb, kind: BoostKind) -> Option<u64> {
+    let crops = match kind {
+        BoostKind::Exp => EXP_TIMER_CROPS,
+        BoostKind::Money => MONEY_TIMER_CROPS,
+    };
+    let first = ocr_crop_box(image, crops[0]);
+    if let Some(secs) = parse_timer_seconds(&first) {
+        return Some(secs);
+    }
+    if !first.trim().is_empty() {
+        let second = ocr_crop_box(image, crops[1]);
+        if let Some(secs) = parse_timer_seconds(&second) {
+            return Some(secs);
+        }
+    }
+    None
+}
+
+pub fn is_boost_timer_blocked(seconds: Option<u64>) -> bool {
+    matches!(seconds, Some(secs) if secs >= BOOST_TIMER_LIMIT_SECS)
+}
+
+pub fn format_timer_seconds(secs: u64) -> String {
+    if secs >= 3600 {
+        format!("{}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
+    } else {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
+}
+
+pub fn parse_timer_seconds(text: &str) -> Option<u64> {
+    let mut norm = String::new();
+    for ch in text.chars() {
+        let mapped = match ch {
+            '0'..='9' => Some(ch),
+            '\u{ff10}'..='\u{ff19}' => {
+                char::from_u32('0' as u32 + (ch as u32 - '\u{ff10}' as u32))
+            }
+            'O' | 'o' | 'D' | 'Q' => Some('0'),
+            'I' | 'l' | 'i' | '|' | '!' => Some('1'),
+            'S' | 's' => Some('5'),
+            'B' => Some('8'),
+            'Z' | 'z' => Some('2'),
+            ':' | '\u{ff1a}' | ';' | '\u{ff1b}' | '.' | ',' | '\u{ff0c}' | '-' | '\u{2014}'
+            | '_' | '+' | '=' | '~' | ' ' | '\t' | '\u{4e28}' | '\u{ff5c}' => Some(':'),
+            _ => None,
+        };
+        match mapped {
+            Some(c) => norm.push(c),
+            None => return None,
+        }
+    }
+    let norm = norm.trim_matches(':');
+    if norm.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = norm.split(':').collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || p.len() > 2 || !p.chars().all(|c| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    match parts.len() {
+        2 => {
+            let minutes: u64 = parts[0].parse().ok()?;
+            let seconds: u64 = parts[1].parse().ok()?;
+            if minutes <= 59 && seconds <= 59 {
+                Some(minutes * 60 + seconds)
+            } else {
+                None
+            }
+        }
+        3 => {
+            let hours: u64 = parts[0].parse().ok()?;
+            let minutes: u64 = parts[1].parse().ok()?;
+            let seconds: u64 = parts[2].parse().ok()?;
+            if hours <= 99 && minutes <= 59 && seconds <= 59 {
+                Some(hours * 3600 + minutes * 60 + seconds)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 pub fn ad_done_text(image: &Rgb) -> String {
