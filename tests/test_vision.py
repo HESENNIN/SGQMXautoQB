@@ -39,6 +39,7 @@ class DetectorTests(unittest.TestCase):
         cls.main_small_intel_real = load("main_small_intel_real.png")
         cls.chest_page_video = load("chest_page_video.png")
         cls.chest_page_share = load("chest_page_share.png")
+        cls.ad_done_scaled = load("ad_done_scaled.png")
 
     def test_role_detection(self) -> None:
         self.assertEqual(vision.classify_role(self.main_big), Role.BIG)
@@ -75,6 +76,7 @@ class DetectorTests(unittest.TestCase):
         self.assertTrue(vision.is_ad_done(self.ad_done_b))
         self.assertTrue(vision.is_ad_done(self.ad_done_clock))
         self.assertTrue(vision.is_ad_done(self.ad_done_orange))
+        self.assertTrue(vision.is_ad_done(self.ad_done_scaled))
         self.assertFalse(vision.is_ad_done(self.ad_countdown))
         self.assertFalse(vision.is_ad_done(self.ad_countdown_bright))
         self.assertFalse(vision.is_ad_done(self.main_small))

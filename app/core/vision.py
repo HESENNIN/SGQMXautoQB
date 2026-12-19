@@ -144,19 +144,8 @@ def ad_done_metrics(image: np.ndarray) -> tuple[float, float]:
     _, max_val, _, max_loc = cv2.minMaxLoc(result)
     x = max_loc[0] + 4
     y = max_loc[1] + 4
-    template_masks = [
-        (_template("ad_done.png") > 127).astype(np.float32)[4:20, 3:18],
-        (_template("ad_done_first_alt.png") > 127).astype(np.float32),
-    ]
-    first_region = white_mask[y + 4 : y + 20, x + 3 : x + 18]
-    first_char = 0.0
-    for first_template in template_masks:
-        if first_template.shape != first_region.shape:
-            continue
-        norm = float(np.sqrt(first_template.sum() * first_region.sum()))
-        if norm > 0:
-            first_char = max(first_char, float((first_template * first_region).sum() / norm))
-    return float(max_val), first_char
+    left_white = float(white_mask[y + 4 : y + 20, max(0, x - 14) : x].sum())
+    return float(max_val), left_white
 
 
 def ad_done_score(image: np.ndarray) -> float:
@@ -166,8 +155,8 @@ def ad_done_score(image: np.ndarray) -> float:
 def is_ad_done(image: np.ndarray) -> bool:
     if is_main_screen(image):
         return False
-    full, first_char = ad_done_metrics(image)
-    return full > 0.80 and first_char > 0.70
+    full, left_white = ad_done_metrics(image)
+    return full > 0.80 and left_white <= 35.0
 
 
 def is_ad_playing(image: np.ndarray) -> bool:
