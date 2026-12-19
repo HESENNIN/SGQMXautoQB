@@ -46,10 +46,15 @@ class DetectorTests(unittest.TestCase):
         cls.ad_done_snowy = load("ad_done_snowy.png")
         cls.ad_done_grassy = load("ad_done_grassy.png")
         cls.ad_countdown_snow = load("ad_countdown_snow.png")
+        cls.ad_done_small_font = load("ad_done_small_font.png")
+        cls.main_small_tan = load("main_small_tan.png")
+        cls.main_big_live = load("main_big_live.png")
 
     def test_role_detection(self) -> None:
         self.assertEqual(vision.classify_role(self.main_big), Role.BIG)
+        self.assertEqual(vision.classify_role(self.main_big_live), Role.BIG)
         self.assertEqual(vision.classify_role(self.main_small), Role.SMALL)
+        self.assertEqual(vision.classify_role(self.main_small_tan), Role.SMALL)
 
     def test_main_screen(self) -> None:
         self.assertTrue(vision.is_main_screen(self.main_small))
@@ -85,6 +90,7 @@ class DetectorTests(unittest.TestCase):
         self.assertTrue(vision.is_ad_done(self.ad_done_scaled))
         self.assertTrue(vision.is_ad_done(self.ad_done_snowy))
         self.assertTrue(vision.is_ad_done(self.ad_done_grassy))
+        self.assertTrue(vision.is_ad_done(self.ad_done_small_font))
         self.assertFalse(vision.is_ad_done(self.ad_countdown_snow))
         self.assertFalse(vision.is_ad_done(self.ad_snow_bright))
         self.assertFalse(vision.is_ad_done(self.ad_bright_white))

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from enum import Enum
 from functools import lru_cache
+import logging
 import time
 
 import cv2
@@ -10,6 +11,8 @@ from PIL import Image
 
 from . import winctl
 from .paths import resource_path
+
+logger = logging.getLogger("sanguo.vision")
 
 CANON_W = 488
 CANON_H = 866
@@ -99,9 +102,7 @@ def classify_role(image: np.ndarray) -> Role:
     g = roi[:, :, 1].astype(np.int32)
     r = roi[:, :, 2].astype(np.int32)
     purple_ratio = float(((b > 90) & (b > g + 30) & (r > g + 15)).mean())
-    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-    lit_saturated = float(((hsv[:, :, 1] > 127) & (hsv[:, :, 2] > 90)).mean())
-    if purple_ratio > 0.05 or lit_saturated > 0.15:
+    if purple_ratio > 0.04:
         return Role.BIG
     return Role.SMALL
 
@@ -155,6 +156,7 @@ def ad_done_score(image: np.ndarray) -> float:
 
 
 _OCR_ENGINE = None
+_OCR_CACHE_KEY = None
 _OCR_CACHE_TIME = 0.0
 _OCR_CACHE_TEXT = ""
 
@@ -172,17 +174,20 @@ def _ocr_text_is_done(text: str) -> bool:
 
 
 def _ocr_pill_text(image: np.ndarray) -> str:
-    global _OCR_CACHE_TIME, _OCR_CACHE_TEXT
-    now = time.monotonic()
-    if now - _OCR_CACHE_TIME < 1.2 and _OCR_CACHE_TEXT and not _ocr_text_is_done(_OCR_CACHE_TEXT):
-        return _OCR_CACHE_TEXT
+    global _OCR_CACHE_KEY, _OCR_CACHE_TIME, _OCR_CACHE_TEXT
     crop = image[4:52, 40:270]
+    key = hash(crop.tobytes())
+    now = time.monotonic()
+    if key == _OCR_CACHE_KEY and now - _OCR_CACHE_TIME < 2.0:
+        return _OCR_CACHE_TEXT
     upscaled = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
     try:
         result, _ = _ocr_engine()(upscaled)
         text = "".join(item[1] for item in result).replace(" ", "") if result else ""
-    except Exception:
+    except Exception as exc:
+        logger.warning("OCR 识别失败：%s", exc)
         text = ""
+    _OCR_CACHE_KEY = key
     _OCR_CACHE_TIME = now
     _OCR_CACHE_TEXT = text
     return text
@@ -190,9 +195,6 @@ def _ocr_pill_text(image: np.ndarray) -> str:
 
 def is_ad_done(image: np.ndarray) -> bool:
     if is_main_screen(image):
-        return False
-    full, _ = ad_done_metrics(image)
-    if full < 0.75:
         return False
     return _ocr_text_is_done(_ocr_pill_text(image))
 
