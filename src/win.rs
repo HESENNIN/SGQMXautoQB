@@ -3,7 +3,7 @@ use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -317,4 +317,73 @@ pub fn wide_ptr(s: &str) -> Vec<u16> {
 
 pub fn null_hwnd() -> HWND {
     null_mut()
+}
+
+const WM_KEYDOWN: u32 = 0x0100;
+const WM_KEYUP: u32 = 0x0101;
+const WM_CLOSE: u32 = 0x0010;
+const VK_ESCAPE: usize = 0x1B;
+
+unsafe extern "system" fn enum_share_dialog_cb(hwnd: HWND, lparam: LPARAM) -> i32 {
+    if IsWindowVisible(hwnd) == 0 {
+        return 1;
+    }
+    let title = window_text(hwnd);
+    if !title.contains("发送给") {
+        return 1;
+    }
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    let process = process_name(pid);
+    let is_wechat =
+        process.eq_ignore_ascii_case("Weixin.exe") || process.eq_ignore_ascii_case("WeChat.exe");
+    if is_wechat {
+        let found = &mut *(lparam as *mut Option<isize>);
+        *found = Some(hwnd as isize);
+        return 0;
+    }
+    1
+}
+
+pub fn find_share_dialog() -> Option<isize> {
+    let mut found: Option<isize> = None;
+    unsafe {
+        EnumWindows(
+            Some(enum_share_dialog_cb),
+            &mut found as *mut Option<isize> as LPARAM,
+        );
+    }
+    found
+}
+
+pub fn close_share_dialog(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return true;
+    }
+    let h = hwnd as HWND;
+    unsafe {
+        if IsWindow(h) == 0 {
+            return true;
+        }
+        PostMessageW(h, WM_KEYDOWN, VK_ESCAPE, 0);
+        PostMessageW(h, WM_KEYUP, VK_ESCAPE, 0);
+    }
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(1000) {
+        if unsafe { IsWindow(h) == 0 } {
+            return true;
+        }
+        sleep(Duration::from_millis(30));
+    }
+    unsafe {
+        PostMessageW(h, WM_CLOSE, 0, 0);
+    }
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(800) {
+        if unsafe { IsWindow(h) == 0 } {
+            return true;
+        }
+        sleep(Duration::from_millis(30));
+    }
+    false
 }

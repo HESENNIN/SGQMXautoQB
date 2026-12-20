@@ -301,3 +301,15 @@ fn boost_timer_ocr() {
         assert_eq!(vision::boost_timer_seconds(&img, Money), money, "{name} money timer");
     }
 }
+
+#[test]
+fn share_toast() {
+    let img = load("share_success_toast.png");
+    let text = vision::share_toast_text(&img);
+    assert!(text.contains("分享成功"), "toast text={text:?}");
+    assert_eq!(vision::parse_share_remaining(&text), Some(1));
+    assert_eq!(vision::parse_share_remaining("分享成功，今日剩余分享0次"), Some(0));
+    assert_eq!(vision::parse_share_remaining("分享成功，今日剩余分享12次"), Some(12));
+    assert_eq!(vision::parse_share_remaining("今日分享次数已用完"), Some(0));
+    assert_eq!(vision::parse_share_remaining("分享成功"), None);
+}

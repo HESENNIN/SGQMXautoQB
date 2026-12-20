@@ -625,3 +625,39 @@ pub fn ad_done_text(image: &Rgb) -> String {
 pub fn gray_pixel(rgb: (u8, u8, u8)) -> u8 {
     rgb_to_gray(rgb.0, rgb.1, rgb.2)
 }
+
+pub fn share_toast_text(image: &Rgb) -> String {
+    if image.width < 430 || image.height < 335 {
+        return String::new();
+    }
+    let crop = image.crop(60, 285, 430, 335);
+    ocr::recognize_line(&crop).unwrap_or_default()
+}
+
+pub fn parse_share_remaining(text: &str) -> Option<u32> {
+    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if cleaned.contains("次数已用完") || cleaned.contains("已达上限") {
+        return Some(0);
+    }
+    let idx = cleaned.find("剩余分享")?;
+    let rest = &cleaned[idx + "剩余分享".len()..];
+    let mut digits = String::new();
+    for ch in rest.chars() {
+        let mapped = match ch {
+            '0'..='9' => Some(ch),
+            '０'..='９' => {
+                char::from_u32('0' as u32 + (ch as u32 - '０' as u32))
+            }
+            _ => None,
+        };
+        match mapped {
+            Some(d) => digits.push(d),
+            None => break,
+        }
+    }
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse().ok()
+    }
+}

@@ -81,6 +81,23 @@ enum TargetResult {
     Finished(String),
 }
 
+enum ShareOutcome {
+    Success(Option<u32>),
+    Retry,
+}
+
+enum BoostOutcome {
+    AdCompleted,
+    ShareCompleted(Option<u32>),
+    NotStarted,
+}
+
+enum BoostStart {
+    Ad(Rgb),
+    ShareDialog(isize),
+    None,
+}
+
 pub struct WorkerHandle {
     stop: Arc<AtomicBool>,
     cont: Arc<AtomicBool>,
@@ -527,10 +544,13 @@ impl Worker {
                     let variant = vision::button_3x_variant(&image);
                     match variant {
                         Some("share") => {
-                            return Err(FlowError::Attention(
-                                "当前三倍领取为分享方式，非视频广告：请退出并重新进入小游戏刷新出视频次数，回到主界面后点击继续"
-                                    .into(),
-                            ));
+                            cycles += 1;
+                            let remaining = self.claim_share_threefold(win, cycles)?;
+                            if remaining == Some(0) {
+                                return Ok(TargetResult::Finished(
+                                    "今日分享次数已用完，任务暂停".into(),
+                                ));
+                            }
                         }
                         None => {
                             return Err(FlowError::Attention(
@@ -664,14 +684,20 @@ impl Worker {
                                         DAILY_BOOST_LIMIT
                                     ));
                                 }
-                                if self.claim_boost_ad(win, source)? {
-                                    self.record_ad(source);
-                                } else {
-                                    match source {
+                                match self.claim_boost_ad(win, source)? {
+                                    BoostOutcome::AdCompleted => self.record_ad(source),
+                                    BoostOutcome::ShareCompleted(remaining) => {
+                                        if remaining == Some(0) {
+                                            return Ok(TargetResult::Finished(
+                                                "今日分享次数已用完，任务暂停".into(),
+                                            ));
+                                        }
+                                    }
+                                    BoostOutcome::NotStarted => match source {
                                         AdSource::Exp => self.exp_failed = true,
                                         AdSource::Money => self.money_failed = true,
                                         AdSource::Chest => {}
-                                    }
+                                    },
                                 }
                             }
                         }
@@ -739,6 +765,157 @@ impl Worker {
         }
         Err(FlowError::Attention(
             "点击宝箱后未进入开箱页（已重试 1 次）".into(),
+        ))
+    }
+
+    fn log_share_result(&mut self, remaining: Option<u32>) {
+        match remaining {
+            Some(0) => self.log("分享成功，今日剩余分享 0 次"),
+            Some(n) => self.log(&format!("分享成功，今日剩余分享 {} 次", n)),
+            None => self.log("分享成功，3倍奖励已领取"),
+        }
+    }
+
+    fn wait_share_dialog(&mut self, timeout: f64) -> FlowResult<Option<isize>> {
+        let started = Instant::now();
+        loop {
+            if let Some(h) = win::find_share_dialog() {
+                return Ok(Some(h));
+            }
+            if self.stopped() {
+                return Err(FlowError::Stopped);
+            }
+            if started.elapsed().as_secs_f64() >= timeout {
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+    }
+
+    fn wait_share_outcome(&mut self, win: &GameWindow) -> FlowResult<ShareOutcome> {
+        let image = self.wait_until_stable(
+            win,
+            |img| {
+                vision::is_main_screen(img)
+                    || vision::has_intel_badge(img)
+                    || vision::is_intel_reward_popup(img)
+                    || vision::has_3x_button(img)
+            },
+            5.0,
+            0.25,
+            2,
+        )?;
+        let image = match image {
+            Some(img) => img,
+            None => {
+                let current = self.capture(win)?;
+                if vision::is_main_screen(&current)
+                    || vision::has_intel_badge(&current)
+                    || vision::is_intel_reward_popup(&current)
+                {
+                    current
+                } else if vision::has_3x_button(&current) {
+                    return Ok(ShareOutcome::Retry);
+                } else {
+                    return Err(FlowError::Attention(
+                        "取消分享窗口后未识别到游戏画面，请人工查看".into(),
+                    ));
+                }
+            }
+        };
+        if vision::has_3x_button(&image) && !vision::is_main_screen(&image) {
+            return Ok(ShareOutcome::Retry);
+        }
+        let mut remaining = vision::parse_share_remaining(&vision::share_toast_text(&image));
+        if remaining.is_none() && vision::is_main_screen(&image) {
+            if let Ok(current) = self.capture(win) {
+                if vision::is_main_screen(&current) {
+                    if let Some(r) =
+                        vision::parse_share_remaining(&vision::share_toast_text(&current))
+                    {
+                        remaining = Some(r);
+                    }
+                }
+            }
+        }
+        Ok(ShareOutcome::Success(remaining))
+    }
+
+    fn wait_boost_start(&mut self, win: &GameWindow, timeout: f64) -> FlowResult<BoostStart> {
+        let started = Instant::now();
+        let mut blocked_total = 0.0f64;
+        let mut streak = 0usize;
+        loop {
+            blocked_total += self.wait_ready(win)?;
+            if started.elapsed().as_secs_f64() - blocked_total >= timeout {
+                return Ok(BoostStart::None);
+            }
+            if let Some(dialog) = win::find_share_dialog() {
+                return Ok(BoostStart::ShareDialog(dialog));
+            }
+            let image = self.capture(win)?;
+            if vision::is_ad_playing(&image) || vision::is_ad_done(&image) {
+                streak += 1;
+                if streak >= 2 {
+                    return Ok(BoostStart::Ad(image));
+                }
+            } else {
+                streak = 0;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    fn claim_share_threefold(
+        &mut self,
+        win: &GameWindow,
+        cycle: usize,
+    ) -> FlowResult<Option<u32>> {
+        for attempt in 1..=5 {
+            if self.stopped() {
+                return Err(FlowError::Stopped);
+            }
+            if let Some(dialog) = win::find_share_dialog() {
+                let _ = win::close_share_dialog(dialog);
+            }
+            self.emit_state(
+                RunState::Running,
+                format!("第 {} 轮：分享版三倍领取（{}/5）", cycle, attempt),
+            );
+            if attempt == 1 {
+                self.log("检测到分享版三倍领取，点击分享按钮并取消分享窗口");
+            }
+            self.click(win, vision::CLAIM_3X_POINT)?;
+            let dialog = self.wait_share_dialog(3.0)?;
+            if let Some(h) = dialog {
+                self.log("已打开“微信发送给”窗口，取消分享");
+                if !win::close_share_dialog(h) {
+                    return Err(FlowError::Attention(
+                        "无法关闭“微信发送给”分享窗口，请人工查看".into(),
+                    ));
+                }
+            } else {
+                self.log("未出现“微信发送给”窗口，检查游戏画面");
+            }
+            if self.stopped() {
+                return Err(FlowError::Stopped);
+            }
+            match self.wait_share_outcome(win)? {
+                ShareOutcome::Success(remaining) => {
+                    self.log_share_result(remaining);
+                    return Ok(remaining);
+                }
+                ShareOutcome::Retry => {
+                    if attempt < 5 {
+                        self.log("分享奖励尚未触发，重试分享");
+                        thread::sleep(Duration::from_millis(800));
+                        continue;
+                    }
+                }
+            }
+        }
+        Err(FlowError::Attention(
+            "分享版三倍领取已重试 5 次仍未触发奖励，请人工查看".into(),
         ))
     }
 
@@ -840,11 +1017,11 @@ impl Worker {
         }
     }
 
-    fn claim_boost_ad(&mut self, win: &GameWindow, source: AdSource) -> FlowResult<bool> {
+    fn claim_boost_ad(&mut self, win: &GameWindow, source: AdSource) -> FlowResult<BoostOutcome> {
         let point = match source {
             AdSource::Exp => vision::BOOST_EXP_POINT,
             AdSource::Money => vision::BOOST_MONEY_POINT,
-            AdSource::Chest => return Ok(false),
+            AdSource::Chest => return Ok(BoostOutcome::NotStarted),
         };
         let label = source.label();
         for attempt in 1..=2 {
@@ -860,43 +1037,63 @@ impl Worker {
             );
             self.click(win, point)?;
             self.log(&format!("已点击{}按钮，等待广告开始…", label));
-            let image = self.wait_until_stable(
-                win,
-                |img| vision::is_ad_playing(img) || vision::is_ad_done(img),
-                8.0,
-                0.25,
-                2,
-            )?;
-            if let Some(image) = image {
-                if vision::is_ad_done(&image) {
-                    self.log("广告显示已获得奖励");
-                    self.close_ad_and_return_main(win)?;
-                    return Ok(true);
+            match self.wait_boost_start(win, 8.0)? {
+                BoostStart::ShareDialog(dialog) => {
+                    self.log(&format!("{}：已打开“微信发送给”窗口，取消分享", label));
+                    if !win::close_share_dialog(dialog) {
+                        return Err(FlowError::Attention(
+                            "无法关闭“微信发送给”分享窗口，请人工查看".into(),
+                        ));
+                    }
+                    if self.stopped() {
+                        return Err(FlowError::Stopped);
+                    }
+                    match self.wait_share_outcome(win)? {
+                        ShareOutcome::Success(remaining) => {
+                            self.log_share_result(remaining);
+                            return Ok(BoostOutcome::ShareCompleted(remaining));
+                        }
+                        ShareOutcome::Retry => {
+                            return Err(FlowError::Attention(format!(
+                                "{}分享取消后仍停留在开箱页，请人工查看",
+                                label
+                            )));
+                        }
+                    }
                 }
-                self.log("广告播放中，等待出现“已获得奖励”…");
-                break;
-            }
-            let current = self.capture(win)?;
-            if vision::is_ad_done(&current) {
-                self.log("广告显示已获得奖励");
-                self.close_ad_and_return_main(win)?;
-                return Ok(true);
-            }
-            if vision::is_main_screen(&current) {
-                if attempt == 1 {
-                    self.log(&format!("{}广告未开始，重试点击", label));
-                    continue;
+                BoostStart::Ad(image) => {
+                    if vision::is_ad_done(&image) {
+                        self.log("广告显示已获得奖励");
+                        self.close_ad_and_return_main(win)?;
+                        return Ok(BoostOutcome::AdCompleted);
+                    }
+                    self.log("广告播放中，等待出现“已获得奖励”…");
+                    break;
                 }
-                self.log(&format!(
-                    "{}广告未开始（可能今日已达上限），暂时跳过该来源",
-                    label
-                ));
-                return Ok(false);
+                BoostStart::None => {
+                    let current = self.capture(win)?;
+                    if vision::is_ad_done(&current) {
+                        self.log("广告显示已获得奖励");
+                        self.close_ad_and_return_main(win)?;
+                        return Ok(BoostOutcome::AdCompleted);
+                    }
+                    if vision::is_main_screen(&current) {
+                        if attempt == 1 {
+                            self.log(&format!("{}广告未开始，重试点击", label));
+                            continue;
+                        }
+                        self.log(&format!(
+                            "{}广告未开始（可能今日已达上限），暂时跳过该来源",
+                            label
+                        ));
+                        return Ok(BoostOutcome::NotStarted);
+                    }
+                    return Err(FlowError::Attention(format!(
+                        "点击{}按钮后未识别到广告画面，请人工查看",
+                        label
+                    )));
+                }
             }
-            return Err(FlowError::Attention(format!(
-                "点击{}按钮后未识别到广告画面，请人工查看",
-                label
-            )));
         }
 
         loop {
@@ -919,11 +1116,11 @@ impl Worker {
                     if vision::is_ad_done(&current) {
                         self.log("广告显示已获得奖励");
                         self.close_ad_and_return_main(win)?;
-                        return Ok(true);
+                        return Ok(BoostOutcome::AdCompleted);
                     }
                     if vision::is_main_screen(&current) {
                         self.log("广告已自动关闭");
-                        return Ok(true);
+                        return Ok(BoostOutcome::AdCompleted);
                     }
                     return Err(FlowError::Attention(
                         "广告在 90 秒内未完成，请人工查看".into(),
@@ -933,11 +1130,11 @@ impl Worker {
             if vision::is_ad_done(&image) {
                 self.log("广告显示已获得奖励");
                 self.close_ad_and_return_main(win)?;
-                return Ok(true);
+                return Ok(BoostOutcome::AdCompleted);
             }
             if vision::is_main_screen(&image) {
                 self.log("广告已自动关闭");
-                return Ok(true);
+                return Ok(BoostOutcome::AdCompleted);
             }
             if vision::is_ad_abort_dialog(&image) {
                 if !self.auto_continue_ad(win)? {
