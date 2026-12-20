@@ -1,3 +1,4 @@
+# Copyright © 2026 鹤仙人
 param([string]$OutDir = "dist")
 $ErrorActionPreference = "Stop"
 cargo build --release

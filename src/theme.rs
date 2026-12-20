@@ -1,3 +1,4 @@
+// Copyright © 2026 鹤仙人
 use std::ffi::c_void;
 use std::fs;
 use std::path::PathBuf;

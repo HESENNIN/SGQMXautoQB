@@ -1,3 +1,4 @@
+// Copyright © 2026 鹤仙人
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
@@ -64,6 +65,7 @@ const SOURCE_LABELS: [&str; 3] = ["开宝箱", "3倍经验", "3倍金钱"];
 const OVERRIDE_LABELS: [&str; 3] = ["自动", "强制大号", "强制小号"];
 const THEME_LABELS: [&str; 3] = ["跟随系统", "浅色", "深色"];
 
+const COPYRIGHT_UI: &str = "© 2026 鹤仙人";
 const LOG_LINE_H: f32 = 21.0;
 const LOG_PAD: f32 = 10.0;
 
@@ -336,7 +338,7 @@ impl UiState {
 
         let theme_inner_w = sw - 6.0;
         let seg_w = theme_inner_w / 3.0;
-        let theme_y = sidebar.bottom() - 14.0 - 56.0;
+        let theme_y = sidebar.bottom() - 14.0 - 56.0 - 20.0;
         let theme_inner = Rect::new(sx + 3.0, theme_y + 22.0, theme_inner_w, 34.0);
         let theme_segs = [
             Rect::new(theme_inner.x, theme_inner.y, seg_w, theme_inner.h),
@@ -1473,6 +1475,18 @@ impl UiState {
                 VAlign::Middle,
             );
         }
+        p.text(
+            COPYRIGHT_UI,
+            l.sidebar.x + 14.0,
+            l.sidebar.bottom() - 26.0,
+            l.sidebar.w - 28.0,
+            14.0,
+            9.5,
+            false,
+            pal.text_muted,
+            HAlign::Center,
+            VAlign::Middle,
+        );
     }
 
     fn render_windows(&mut self, p: &mut Painter, pal: &Palette, l: &Layout) {

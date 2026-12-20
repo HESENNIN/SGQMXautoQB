@@ -1,3 +1,4 @@
+// Copyright © 2026 鹤仙人
 use std::fs::{create_dir_all, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;

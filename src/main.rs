@@ -1,3 +1,4 @@
+// Copyright © 2026 鹤仙人
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::ptr::null_mut;

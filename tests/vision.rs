@@ -1,3 +1,4 @@
+// Copyright © 2026 鹤仙人
 use std::path::PathBuf;
 
 use sanguo_assistant::image::Rgb;

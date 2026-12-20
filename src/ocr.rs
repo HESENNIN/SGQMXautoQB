@@ -1,3 +1,4 @@
+// Copyright © 2026 鹤仙人
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;

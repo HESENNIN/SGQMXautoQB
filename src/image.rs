@@ -1,3 +1,4 @@
+// Copyright © 2026 鹤仙人
 #[derive(Clone, Debug)]
 pub struct Rgb {
     pub width: usize,

@@ -1,3 +1,4 @@
+// Copyright © 2026 鹤仙人
 use std::sync::OnceLock;
 
 use crate::image::{rgb_to_gray, Gray, Rgb};

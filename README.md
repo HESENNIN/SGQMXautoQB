@@ -84,3 +84,7 @@ cargo build --release
 - `assets/`：图标、识别模板、OCR 模型与字典
 - `tests/`：单元测试与实测画面 fixture
 - `GLOSSARY.md`、`docs/adr/`：领域术语与架构决策
+
+## 版权
+
+Copyright © 2026 鹤仙人. All rights reserved.

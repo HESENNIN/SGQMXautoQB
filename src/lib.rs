@@ -1,3 +1,4 @@
+// Copyright © 2026 鹤仙人
 pub mod automation;
 pub mod gfx;
 pub mod image;
