@@ -316,6 +316,16 @@ fn share_toast() {
 }
 
 #[test]
+fn boost_limit_toast() {
+    let toast = load("main_small_limit_toast.png");
+    println!("toast text: {:?}", vision::boost_limit_toast_text(&toast));
+    assert!(vision::is_boost_limit_toast(&toast));
+    for name in ["main_small.png", "main_small_boost_blue.png", "main_small_blue_badges.png"] {
+        assert!(!vision::is_boost_limit_toast(&load(name)), "{name}");
+    }
+}
+
+#[test]
 fn boost_reward_counts() {
     use vision::{BoostCount, BoostKind};
     let cases: [(&str, BoostCount, BoostCount); 8] = [

@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "sanguo-assistant"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "image",
  "tract-onnx",

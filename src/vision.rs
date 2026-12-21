@@ -918,6 +918,16 @@ pub fn share_toast_text(image: &Rgb) -> String {
     ocr::recognize_line(&crop).unwrap_or_default()
 }
 
+pub fn boost_limit_toast_text(image: &Rgb) -> String {
+    share_toast_text(image)
+}
+
+pub fn is_boost_limit_toast(image: &Rgb) -> bool {
+    let text = boost_limit_toast_text(image);
+    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    cleaned.contains("每天限") && (cleaned.contains("10") || cleaned.contains("次"))
+}
+
 pub fn parse_share_remaining(text: &str) -> Option<u32> {
     let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     if cleaned.contains("次数已用完") || cleaned.contains("已达上限") {

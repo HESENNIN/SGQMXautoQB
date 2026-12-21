@@ -90,12 +90,14 @@ enum ShareOutcome {
 enum BoostOutcome {
     AdCompleted,
     ShareCompleted(Option<u32>),
+    DailyLimit,
     NotStarted,
 }
 
 enum BoostStart {
     Ad(Rgb),
     ShareDialog(isize),
+    LimitToast,
     None,
 }
 
@@ -177,6 +179,8 @@ struct Worker {
     chest_no_chest_logged: bool,
     exp_failed: bool,
     money_failed: bool,
+    exp_exhausted: bool,
+    money_exhausted: bool,
     exp_consume_failures: u32,
     money_consume_failures: u32,
 }
@@ -330,11 +334,17 @@ impl Worker {
             )),
             AdSource::Exp => self.log(&format!(
                 "3倍经验广告完成，今日 3倍经验 {}/{} 次，累计广告 {}/{} 次",
-                self.daily.exp_ads, DAILY_BOOST_LIMIT, self.daily.total_ads, DAILY_TOTAL_LIMIT
+                self.daily.exp_ads.min(DAILY_BOOST_LIMIT),
+                DAILY_BOOST_LIMIT,
+                self.daily.total_ads,
+                DAILY_TOTAL_LIMIT
             )),
             AdSource::Money => self.log(&format!(
                 "3倍金钱广告完成，今日 3倍金钱 {}/{} 次，累计广告 {}/{} 次",
-                self.daily.money_ads, DAILY_BOOST_LIMIT, self.daily.total_ads, DAILY_TOTAL_LIMIT
+                self.daily.money_ads.min(DAILY_BOOST_LIMIT),
+                DAILY_BOOST_LIMIT,
+                self.daily.total_ads,
+                DAILY_TOTAL_LIMIT
             )),
         }
     }
@@ -355,9 +365,9 @@ impl Worker {
             selected.join("、"),
             self.daily.total_ads,
             DAILY_TOTAL_LIMIT,
-            self.daily.exp_ads,
+            self.daily.exp_ads.min(DAILY_BOOST_LIMIT),
             DAILY_BOOST_LIMIT,
-            self.daily.money_ads,
+            self.daily.money_ads.min(DAILY_BOOST_LIMIT),
             DAILY_BOOST_LIMIT
         ));
         self.emit_state(RunState::Running, "正在扫描游戏窗口…");
@@ -478,10 +488,7 @@ impl Worker {
                     AdSource::Money => BoostKind::Money,
                     AdSource::Chest => continue,
                 };
-                if !ignore_limits
-                    && (self.daily.boost_limit_reached(*source)
-                        || self.daily.total_limit_reached())
-                {
+                if !ignore_limits && self.daily.total_limit_reached() {
                     continue;
                 }
                 considered += 1;
@@ -530,6 +537,8 @@ impl Worker {
         self.chest_no_chest_logged = false;
         self.exp_failed = false;
         self.money_failed = false;
+        self.exp_exhausted = false;
+        self.money_exhausted = false;
         self.exp_consume_failures = 0;
         self.money_consume_failures = 0;
         self.next_source = 0;
@@ -688,7 +697,12 @@ impl Worker {
                                 break;
                             }
                             AdSource::Exp | AdSource::Money => {
-                                if self.daily.boost_limit_reached(source) {
+                                let exhausted = match source {
+                                    AdSource::Exp => self.exp_exhausted,
+                                    AdSource::Money => self.money_exhausted,
+                                    AdSource::Chest => false,
+                                };
+                                if exhausted {
                                     continue;
                                 }
                                 let failed = match source {
@@ -731,7 +745,7 @@ impl Worker {
                                         "{}奖励时长 {}，今日 {}/{} 次",
                                         source.label(),
                                         vision::format_timer_seconds(secs),
-                                        self.daily.ad_count(source),
+                                        self.daily.ad_count(source).min(DAILY_BOOST_LIMIT),
                                         DAILY_BOOST_LIMIT
                                     ));
                                 }
@@ -744,6 +758,11 @@ impl Worker {
                                             ));
                                         }
                                     }
+                                    BoostOutcome::DailyLimit => match source {
+                                        AdSource::Exp => self.exp_exhausted = true,
+                                        AdSource::Money => self.money_exhausted = true,
+                                        AdSource::Chest => {}
+                                    },
                                     BoostOutcome::NotStarted => match source {
                                         AdSource::Exp => self.exp_failed = true,
                                         AdSource::Money => self.money_failed = true,
@@ -905,6 +924,9 @@ impl Worker {
                 return Ok(BoostStart::ShareDialog(dialog));
             }
             let image = self.capture(win)?;
+            if vision::is_boost_limit_toast(&image) {
+                return Ok(BoostStart::LimitToast);
+            }
             if vision::is_ad_playing(&image) || vision::is_ad_done(&image) {
                 streak += 1;
                 if streak >= 2 {
@@ -1252,8 +1274,22 @@ impl Worker {
                     self.log("广告播放中，等待出现“已获得奖励”…");
                     break;
                 }
+                BoostStart::LimitToast => {
+                    self.log(&format!(
+                        "{}今日广告已达上限（游戏提示：本功能每天限10次）",
+                        label
+                    ));
+                    return Ok(BoostOutcome::DailyLimit);
+                }
                 BoostStart::None => {
                     let current = self.capture(win)?;
+                    if vision::is_boost_limit_toast(&current) {
+                        self.log(&format!(
+                            "{}今日广告已达上限（游戏提示：本功能每天限10次）",
+                            label
+                        ));
+                        return Ok(BoostOutcome::DailyLimit);
+                    }
                     if vision::is_ad_done(&current) {
                         self.log("广告显示已获得奖励");
                         self.close_ad_and_return_main(win)?;
@@ -1483,6 +1519,8 @@ fn run_worker(
         chest_no_chest_logged: false,
         exp_failed: false,
         money_failed: false,
+        exp_exhausted: false,
+        money_exhausted: false,
         exp_consume_failures: 0,
         money_consume_failures: 0,
     };
