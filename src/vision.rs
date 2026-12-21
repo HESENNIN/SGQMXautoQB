@@ -86,6 +86,8 @@ struct Templates {
     button_3x_share: Gray,
     intel_popup_title: Gray,
     ad_abort_dialog: Gray,
+    play_badge_orange: Rgb,
+    play_badge_cyan: Rgb,
 }
 
 fn templates() -> &'static Templates {
@@ -111,6 +113,14 @@ fn templates() -> &'static Templates {
             "../assets/templates/ad_abort_dialog.png"
         ))
         .expect("ad_abort_dialog template"),
+        play_badge_orange: Rgb::from_image_bytes(include_bytes!(
+            "../assets/templates/play_badge_orange.png"
+        ))
+        .expect("play_badge_orange template"),
+        play_badge_cyan: Rgb::from_image_bytes(include_bytes!(
+            "../assets/templates/play_badge_cyan.png"
+        ))
+        .expect("play_badge_cyan template"),
     })
 }
 
@@ -529,6 +539,279 @@ fn ocr_crop_box(image: &Rgb, b: (usize, usize, usize, usize)) -> String {
     }
     let crop = image.crop(b.0, b.1, b.2, b.3);
     ocr::recognize_line(&crop).unwrap_or_default()
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum BoostCount {
+    Count(u32),
+    Zero,
+    Unknown,
+}
+
+const BOOST_BADGE_ROIS: [(usize, usize, usize, usize); 2] = [(34, 435, 64, 465), (33, 488, 63, 519)];
+const PLAY_BADGE_ROIS: [(usize, usize, usize, usize); 2] = [(30, 430, 68, 468), (30, 486, 68, 524)];
+
+struct BadgeComponent {
+    area: u32,
+    min_x: usize,
+    max_x: usize,
+    min_y: usize,
+    max_y: usize,
+    sum_x: f64,
+    sum_y: f64,
+}
+
+fn find_numeric_badge(image: &Rgb, roi: (usize, usize, usize, usize)) -> Option<(f64, f64, f32)> {
+    let (rx0, ry0, rx1, ry1) = roi;
+    if image.width < rx1 || image.height < ry1 || rx1 <= rx0 || ry1 <= ry0 {
+        return None;
+    }
+    let w = rx1 - rx0;
+    let h = ry1 - ry0;
+    let mut best: Option<BadgeComponent> = None;
+    for kind in 0..2 {
+        let mut mask = vec![false; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let (r, g, b) = image.get(rx0 + x, ry0 + y);
+                let (r, g, b) = (r as i32, g as i32, b as i32);
+                let on = if kind == 0 {
+                    r > 150 && g < 110 && b < 110 && r - g > 80
+                } else {
+                    b > 140 && r < 90 && g < 110 && b - r > 90
+                };
+                mask[y * w + x] = on;
+            }
+        }
+        let mut visited = vec![false; w * h];
+        for start in 0..(w * h) {
+            if !mask[start] || visited[start] {
+                continue;
+            }
+            let mut stack = vec![start];
+            visited[start] = true;
+            let mut comp = BadgeComponent {
+                area: 0,
+                min_x: w,
+                max_x: 0,
+                min_y: h,
+                max_y: 0,
+                sum_x: 0.0,
+                sum_y: 0.0,
+            };
+            while let Some(idx) = stack.pop() {
+                let x = idx % w;
+                let y = idx / w;
+                comp.area += 1;
+                comp.min_x = comp.min_x.min(x);
+                comp.max_x = comp.max_x.max(x);
+                comp.min_y = comp.min_y.min(y);
+                comp.max_y = comp.max_y.max(y);
+                comp.sum_x += (x + rx0) as f64;
+                comp.sum_y += (y + ry0) as f64;
+                if x > 0 {
+                    let ni = idx - 1;
+                    if mask[ni] && !visited[ni] {
+                        visited[ni] = true;
+                        stack.push(ni);
+                    }
+                }
+                if x + 1 < w {
+                    let ni = idx + 1;
+                    if mask[ni] && !visited[ni] {
+                        visited[ni] = true;
+                        stack.push(ni);
+                    }
+                }
+                if y > 0 {
+                    let ni = idx - w;
+                    if mask[ni] && !visited[ni] {
+                        visited[ni] = true;
+                        stack.push(ni);
+                    }
+                }
+                if y + 1 < h {
+                    let ni = idx + w;
+                    if mask[ni] && !visited[ni] {
+                        visited[ni] = true;
+                        stack.push(ni);
+                    }
+                }
+            }
+            let cw = comp.max_x - comp.min_x + 1;
+            let ch = comp.max_y - comp.min_y + 1;
+            let aspect = cw as f32 / ch.max(1) as f32;
+            if comp.area >= 70
+                && (10..=22).contains(&cw)
+                && (10..=22).contains(&ch)
+                && (0.55..=1.8).contains(&aspect)
+            {
+                if best.as_ref().map_or(true, |b| comp.area > b.area) {
+                    best = Some(comp);
+                }
+            }
+        }
+    }
+    best.map(|c| {
+        let cx = c.sum_x / c.area as f64;
+        let cy = c.sum_y / c.area as f64;
+        let cw = (c.max_x - c.min_x + 1) as f32;
+        let ch = (c.max_y - c.min_y + 1) as f32;
+        (cx, cy, (cw + ch) / 4.0)
+    })
+}
+
+fn clean_digits(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        match ch {
+            '0'..='9' => out.push(ch),
+            '０'..='９' => {
+                if let Some(c) = char::from_u32('0' as u32 + (ch as u32 - '０' as u32)) {
+                    out.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn ocr_badge_count(image: &Rgb, cx: f64, cy: f64, radius: f32) -> Option<u32> {
+    let x0 = (cx - radius as f64 - 1.0).floor().max(0.0) as usize;
+    let y0 = (cy - radius as f64 - 1.0).floor().max(0.0) as usize;
+    let x1 = ((cx + radius as f64 + 2.0).ceil() as usize).min(image.width);
+    let y1 = ((cy + radius as f64 + 2.0).ceil() as usize).min(image.height);
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let sub = image.crop(x0, y0, x1, y1);
+    let inner_r = (radius - 0.2).max(1.0) as f64;
+    for threshold in [150u8, 170, 130] {
+        let mut mask = Rgb::new(sub.width, sub.height);
+        for y in 0..sub.height {
+            for x in 0..sub.width {
+                let (r, g, b) = sub.get(x, y);
+                let gx = (x0 + x) as f64;
+                let gy = (y0 + y) as f64;
+                let dx = gx - cx;
+                let dy = gy - cy;
+                let inside = dx * dx + dy * dy <= inner_r * inner_r;
+                let v = if inside && r.min(g).min(b) > threshold {
+                    255
+                } else {
+                    0
+                };
+                let idx = (y * sub.width + x) * 3;
+                mask.data[idx] = v;
+                mask.data[idx + 1] = v;
+                mask.data[idx + 2] = v;
+            }
+        }
+        let text = ocr::recognize_line(&mask).unwrap_or_default();
+        let digits = clean_digits(&text);
+        if !digits.is_empty() && digits.len() <= 3 {
+            if let Ok(n) = digits.parse::<u32>() {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+fn match_template_color_roi(
+    image: &Rgb,
+    roi: (usize, usize, usize, usize),
+    templ: &Rgb,
+) -> f32 {
+    let (rx0, ry0, rx1, ry1) = roi;
+    if image.width < rx1 || image.height < ry1 || rx1 <= rx0 || ry1 <= ry0 {
+        return -1.0;
+    }
+    let sw = rx1 - rx0;
+    let sh = ry1 - ry0;
+    let tw = templ.width;
+    let th = templ.height;
+    if tw == 0 || th == 0 || sw < tw || sh < th {
+        return -1.0;
+    }
+    let n = (tw * th) as f64;
+    let mut t_sum = [0.0f64; 3];
+    let mut t_sq = [0.0f64; 3];
+    for py in 0..th {
+        for px in 0..tw {
+            let (r, g, b) = templ.get(px, py);
+            let vals = [r as f64, g as f64, b as f64];
+            for c in 0..3 {
+                t_sum[c] += vals[c];
+                t_sq[c] += vals[c] * vals[c];
+            }
+        }
+    }
+    let var_t: f64 = (0..3).map(|c| t_sq[c] - t_sum[c] * t_sum[c] / n).sum();
+    if var_t <= 1e-9 {
+        return -1.0;
+    }
+    let mut best = -1.0f32;
+    for sy in 0..=(sh - th) {
+        for sx in 0..=(sw - tw) {
+            let mut i_sum = [0.0f64; 3];
+            let mut i_sq = [0.0f64; 3];
+            let mut dot = [0.0f64; 3];
+            for py in 0..th {
+                for px in 0..tw {
+                    let (ir, ig, ib) = image.get(rx0 + sx + px, ry0 + sy + py);
+                    let (tr, tg, tb) = templ.get(px, py);
+                    let iv = [ir as f64, ig as f64, ib as f64];
+                    let tv = [tr as f64, tg as f64, tb as f64];
+                    for c in 0..3 {
+                        i_sum[c] += iv[c];
+                        i_sq[c] += iv[c] * iv[c];
+                        dot[c] += iv[c] * tv[c];
+                    }
+                }
+            }
+            let mut num = 0.0f64;
+            let mut var_i = 0.0f64;
+            for c in 0..3 {
+                num += dot[c] - t_sum[c] * i_sum[c] / n;
+                var_i += i_sq[c] - i_sum[c] * i_sum[c] / n;
+            }
+            let corr = if var_i <= 1e-9 {
+                0.0
+            } else {
+                (num / (var_t * var_i).sqrt()) as f32
+            };
+            if corr > best {
+                best = corr;
+            }
+        }
+    }
+    best
+}
+
+fn is_play_badge(image: &Rgb, roi: (usize, usize, usize, usize)) -> bool {
+    let t = templates();
+    let a = match_template_color_roi(image, roi, &t.play_badge_orange);
+    let b = match_template_color_roi(image, roi, &t.play_badge_cyan);
+    a.max(b) > 0.45
+}
+
+pub fn boost_reward_count(image: &Rgb, kind: BoostKind) -> BoostCount {
+    let idx = match kind {
+        BoostKind::Exp => 0,
+        BoostKind::Money => 1,
+    };
+    if let Some((cx, cy, radius)) = find_numeric_badge(image, BOOST_BADGE_ROIS[idx]) {
+        return match ocr_badge_count(image, cx, cy, radius) {
+            Some(n) => BoostCount::Count(n),
+            None => BoostCount::Unknown,
+        };
+    }
+    if is_play_badge(image, PLAY_BADGE_ROIS[idx]) {
+        return BoostCount::Zero;
+    }
+    BoostCount::Unknown
 }
 
 pub fn boost_timer_seconds(image: &Rgb, kind: BoostKind) -> Option<u64> {

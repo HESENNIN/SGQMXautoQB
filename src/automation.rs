@@ -177,6 +177,8 @@ struct Worker {
     chest_no_chest_logged: bool,
     exp_failed: bool,
     money_failed: bool,
+    exp_consume_failures: u32,
+    money_consume_failures: u32,
 }
 
 impl Worker {
@@ -455,6 +457,7 @@ impl Worker {
         &mut self,
         win: &GameWindow,
         blocked: &[(AdSource, Option<u64>)],
+        ignore_limits: bool,
     ) -> FlowResult<()> {
         let mut last_status = String::new();
         loop {
@@ -475,8 +478,9 @@ impl Worker {
                     AdSource::Money => BoostKind::Money,
                     AdSource::Chest => continue,
                 };
-                if self.daily.boost_limit_reached(*source)
-                    || self.daily.total_limit_reached()
+                if !ignore_limits
+                    && (self.daily.boost_limit_reached(*source)
+                        || self.daily.total_limit_reached())
                 {
                     continue;
                 }
@@ -503,7 +507,7 @@ impl Worker {
                 last_status = status.clone();
                 self.emit_state(RunState::Running, status);
             }
-            if self.daily.total_limit_reached() {
+            if !ignore_limits && self.daily.total_limit_reached() {
                 return Ok(());
             }
             for _ in 0..10 {
@@ -526,6 +530,8 @@ impl Worker {
         self.chest_no_chest_logged = false;
         self.exp_failed = false;
         self.money_failed = false;
+        self.exp_consume_failures = 0;
+        self.money_consume_failures = 0;
         self.next_source = 0;
         let mut cycles = 0usize;
         while !self.stopped() {
@@ -588,6 +594,60 @@ impl Worker {
                         return Err(FlowError::Attention("目标窗口判定为大号，已暂停".into()));
                     }
                     self.daily.ensure_today();
+                    let exp_count = if self.sources.exp {
+                        vision::boost_reward_count(&image, BoostKind::Exp)
+                    } else {
+                        vision::BoostCount::Zero
+                    };
+                    let money_count = if self.sources.money {
+                        vision::boost_reward_count(&image, BoostKind::Money)
+                    } else {
+                        vision::BoostCount::Zero
+                    };
+                    if self.sources.exp && exp_count == vision::BoostCount::Unknown {
+                        return Err(FlowError::Attention(
+                            "无法识别3倍经验奖励次数，请人工查看".into(),
+                        ));
+                    }
+                    if self.sources.money && money_count == vision::BoostCount::Unknown {
+                        return Err(FlowError::Attention(
+                            "无法识别3倍金钱奖励次数，请人工查看".into(),
+                        ));
+                    }
+                    let exp_timer = if self.sources.exp {
+                        vision::boost_timer_seconds(&image, BoostKind::Exp)
+                    } else {
+                        None
+                    };
+                    let money_timer = if self.sources.money {
+                        vision::boost_timer_seconds(&image, BoostKind::Money)
+                    } else {
+                        None
+                    };
+                    let mut pending_use: Vec<(AdSource, u32, Option<u64>)> = Vec::new();
+                    if self.sources.exp {
+                        if let vision::BoostCount::Count(n) = exp_count {
+                            if n > 0 {
+                                pending_use.push((AdSource::Exp, n, exp_timer));
+                            }
+                        }
+                    }
+                    if self.sources.money {
+                        if let vision::BoostCount::Count(n) = money_count {
+                            if n > 0 {
+                                pending_use.push((AdSource::Money, n, money_timer));
+                            }
+                        }
+                    }
+                    if !pending_use.is_empty() {
+                        let (source, count, timer) = pending_use
+                            .iter()
+                            .find(|(_, _, timer)| !vision::is_boost_timer_blocked(*timer))
+                            .copied()
+                            .unwrap_or(pending_use[0]);
+                        self.consume_one_boost_reward(win, source, count, timer)?;
+                        continue;
+                    }
                     if self.daily.total_limit_reached() {
                         return Ok(TargetResult::Finished(format!(
                             "今日广告累计已达 {} 次，任务暂停",
@@ -610,16 +670,6 @@ impl Worker {
                             "未勾选任何广告来源，请至少在界面中勾选一个来源".into(),
                         ));
                     }
-                    let exp_timer = if self.sources.exp {
-                        vision::boost_timer_seconds(&image, BoostKind::Exp)
-                    } else {
-                        None
-                    };
-                    let money_timer = if self.sources.money {
-                        vision::boost_timer_seconds(&image, BoostKind::Money)
-                    } else {
-                        None
-                    };
                     let mut cooldown_blocked: Vec<(AdSource, Option<u64>)> = Vec::new();
                     let mut chosen: Option<(usize, AdSource)> = None;
                     for offset in 0..order.len() {
@@ -709,7 +759,7 @@ impl Worker {
                             "{}奖励时长已达 3 小时，等待降至 3 小时以下…",
                             cooldown_blocked[0].0.label()
                         ));
-                        self.wait_for_boost_cooldown(win, &cooldown_blocked)?;
+                        self.wait_for_boost_cooldown(win, &cooldown_blocked, false)?;
                         continue;
                     }
                     let any_failed = (self.sources.exp && self.exp_failed)
@@ -865,6 +915,137 @@ impl Worker {
             }
             thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    fn reset_consume_failures(&mut self, source: AdSource) {
+        match source {
+            AdSource::Exp => self.exp_consume_failures = 0,
+            AdSource::Money => self.money_consume_failures = 0,
+            AdSource::Chest => {}
+        }
+    }
+
+    fn bump_consume_failure(&mut self, source: AdSource) -> u32 {
+        match source {
+            AdSource::Exp => {
+                self.exp_consume_failures += 1;
+                self.exp_consume_failures
+            }
+            AdSource::Money => {
+                self.money_consume_failures += 1;
+                self.money_consume_failures
+            }
+            AdSource::Chest => 0,
+        }
+    }
+
+    fn consume_one_boost_reward(
+        &mut self,
+        win: &GameWindow,
+        source: AdSource,
+        before_count: u32,
+        _before_timer: Option<u64>,
+    ) -> FlowResult<()> {
+        let (kind, point, label) = match source {
+            AdSource::Exp => (BoostKind::Exp, vision::BOOST_EXP_POINT, "3倍经验"),
+            AdSource::Money => (BoostKind::Money, vision::BOOST_MONEY_POINT, "3倍金钱"),
+            AdSource::Chest => return Ok(()),
+        };
+        self.emit_state(
+            RunState::Running,
+            format!("使用{}奖励次数（剩余 {} 次）", label, before_count),
+        );
+        self.click(win, point)?;
+        let started = Instant::now();
+        let mut saw_main = false;
+        while started.elapsed().as_secs_f64() < 3.0 {
+            if self.stopped() {
+                return Err(FlowError::Stopped);
+            }
+            thread::sleep(Duration::from_millis(160));
+            let image = self.capture(win)?;
+            if !vision::is_main_screen(&image) {
+                return Ok(());
+            }
+            saw_main = true;
+            let count = vision::boost_reward_count(&image, kind);
+            let timer = vision::boost_timer_seconds(&image, kind);
+            match count {
+                vision::BoostCount::Zero => {
+                    self.reset_consume_failures(source);
+                    let tdesc = timer
+                        .map(vision::format_timer_seconds)
+                        .unwrap_or_else(|| "0:00".into());
+                    self.log(&format!(
+                        "已使用 1 次{}奖励（剩余 0 次，奖励时长 {}）",
+                        label, tdesc
+                    ));
+                    return Ok(());
+                }
+                vision::BoostCount::Count(n) if n < before_count => {
+                    self.reset_consume_failures(source);
+                    let tdesc = timer
+                        .map(vision::format_timer_seconds)
+                        .unwrap_or_else(|| "未显示".into());
+                    self.log(&format!(
+                        "已使用 1 次{}奖励（剩余 {} 次，奖励时长 {}）",
+                        label, n, tdesc
+                    ));
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        if !saw_main {
+            return Ok(());
+        }
+        let current = self.capture(win)?;
+        if !vision::is_main_screen(&current) {
+            return Ok(());
+        }
+        let count = vision::boost_reward_count(&current, kind);
+        let timer = vision::boost_timer_seconds(&current, kind);
+        if matches!(count, vision::BoostCount::Zero)
+            || matches!(count, vision::BoostCount::Count(n) if n < before_count)
+        {
+            self.reset_consume_failures(source);
+            let left = match count {
+                vision::BoostCount::Zero => "0".to_string(),
+                vision::BoostCount::Count(n) => n.to_string(),
+                vision::BoostCount::Unknown => "?".to_string(),
+            };
+            let tdesc = timer
+                .map(vision::format_timer_seconds)
+                .unwrap_or_else(|| "未显示".into());
+            self.log(&format!(
+                "已使用 1 次{}奖励（剩余 {} 次，奖励时长 {}）",
+                label, left, tdesc
+            ));
+            return Ok(());
+        }
+        if vision::is_boost_timer_blocked(timer) {
+            self.log(&format!(
+                "{}奖励时长已达 3 小时，等待降至 3 小时以下后继续使用次数…",
+                label
+            ));
+            self.emit_state(
+                RunState::Running,
+                format!("等待{}奖励时长降至 3 小时以下…", label),
+            );
+            let blocked = [(source, timer)];
+            self.wait_for_boost_cooldown(win, &blocked, true)?;
+            return Ok(());
+        }
+        let failures = self.bump_consume_failure(source);
+        if failures >= 2 {
+            return Err(FlowError::Attention(format!(
+                "点击{}按钮后奖励次数未减少，请人工查看",
+                label
+            )));
+        }
+        self.log(&format!("点击{}按钮后未检测到次数减少，重试", label));
+        thread::sleep(Duration::from_millis(500));
+        Ok(())
     }
 
     fn claim_share_threefold(
@@ -1302,6 +1483,8 @@ fn run_worker(
         chest_no_chest_logged: false,
         exp_failed: false,
         money_failed: false,
+        exp_consume_failures: 0,
+        money_consume_failures: 0,
     };
     while !worker.stopped() {
         match worker.run_session() {

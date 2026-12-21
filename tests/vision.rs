@@ -314,3 +314,23 @@ fn share_toast() {
     assert_eq!(vision::parse_share_remaining("今日分享次数已用完"), Some(0));
     assert_eq!(vision::parse_share_remaining("分享成功"), None);
 }
+
+#[test]
+fn boost_reward_counts() {
+    use vision::{BoostCount, BoostKind};
+    let cases: [(&str, BoostCount, BoostCount); 8] = [
+        ("main_small.png", BoostCount::Zero, BoostCount::Count(99)),
+        ("main_big.png", BoostCount::Zero, BoostCount::Count(65)),
+        ("main_big_live.png", BoostCount::Zero, BoostCount::Count(91)),
+        ("main_small_tan.png", BoostCount::Zero, BoostCount::Count(3)),
+        ("main_small_victory.png", BoostCount::Count(10), BoostCount::Count(99)),
+        ("main_small_intel_real.png", BoostCount::Count(47), BoostCount::Count(99)),
+        ("main_small_boost_blue.png", BoostCount::Zero, BoostCount::Zero),
+        ("main_small_blue_badges.png", BoostCount::Count(10), BoostCount::Count(2)),
+    ];
+    for (name, exp, money) in cases {
+        let img = load(name);
+        assert_eq!(vision::boost_reward_count(&img, BoostKind::Exp), exp, "{name} exp count");
+        assert_eq!(vision::boost_reward_count(&img, BoostKind::Money), money, "{name} money count");
+    }
+}
