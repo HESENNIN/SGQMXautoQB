@@ -71,15 +71,6 @@ impl DailyState {
         }
     }
 
-    pub fn boost_limit_reached(&self, source: AdSource) -> bool {
-        matches!(source, AdSource::Exp | AdSource::Money)
-            && self.ad_count(source) >= DAILY_BOOST_LIMIT
-    }
-
-    pub fn total_limit_reached(&self) -> bool {
-        self.total_ads >= DAILY_TOTAL_LIMIT
-    }
-
     pub fn record_ad(&mut self, source: AdSource) {
         self.ensure_today();
         self.total_ads = self.total_ads.saturating_add(1);
@@ -165,7 +156,7 @@ mod tests {
     }
 
     #[test]
-    fn record_and_limits() {
+    fn record_counts_keep_growing() {
         let mut state = DailyState::new("20261219");
         state.record_ad(AdSource::Chest);
         state.record_ad(AdSource::Exp);
@@ -173,11 +164,14 @@ mod tests {
         assert_eq!(state.total_ads, 3);
         assert_eq!(state.exp_ads, 1);
         assert_eq!(state.money_ads, 1);
-        state.exp_ads = DAILY_BOOST_LIMIT;
-        assert!(state.boost_limit_reached(AdSource::Exp));
-        assert!(!state.boost_limit_reached(AdSource::Money));
-        assert!(!state.total_limit_reached());
-        state.total_ads = DAILY_TOTAL_LIMIT;
-        assert!(state.total_limit_reached());
+        assert_eq!(state.ad_count(AdSource::Chest), 3);
+        assert_eq!(state.ad_count(AdSource::Exp), 1);
+        // 计数仅作展示：超过单按钮每日 10 次的参考上限后继续累加，
+        // 是否到达上限由游戏提示判定。
+        for _ in 0..DAILY_BOOST_LIMIT {
+            state.record_ad(AdSource::Exp);
+        }
+        assert_eq!(state.exp_ads, DAILY_BOOST_LIMIT + 1);
+        assert_eq!(state.total_ads, DAILY_BOOST_LIMIT + 3);
     }
 }

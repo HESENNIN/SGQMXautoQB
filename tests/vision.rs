@@ -39,6 +39,11 @@ fn role_detection() {
     assert_eq!(vision::classify_role(&load("main_big_live.png")), Role::Big);
     assert_eq!(vision::classify_role(&load("main_small.png")), Role::Small);
     assert_eq!(vision::classify_role(&load("main_small_tan.png")), Role::Small);
+    // 活动期间大号角标会变成红色信封样式，仍须判为大号。
+    assert_eq!(
+        vision::classify_role(&load("main_big_event_badge.png")),
+        Role::Big
+    );
 }
 
 #[test]
@@ -344,3 +349,62 @@ fn boost_reward_counts() {
         assert_eq!(vision::boost_reward_count(&img, BoostKind::Money), money, "{name} money count");
     }
 }
+
+#[test]
+fn boost_badge_variants() {
+    use vision::{BoostCount, BoostKind};
+    // 亮态摄像头/数字徽章不得被误判为禁止或分享图标。
+    for name in [
+        "main_small.png",
+        "main_small_boost_blue.png",
+        "main_small_blue_badges.png",
+        "main_small_victory.png",
+        "main_small_tan.png",
+    ] {
+        let img = load(name);
+        assert_ne!(
+            vision::boost_reward_count(&img, BoostKind::Exp),
+            BoostCount::Limited,
+            "{name} exp false limit"
+        );
+        assert_ne!(
+            vision::boost_reward_count(&img, BoostKind::Exp),
+            BoostCount::Share,
+            "{name} exp false share"
+        );
+    }
+    let limit = load("main_small_limit_badge.png");
+    assert_eq!(
+        vision::boost_reward_count(&limit, BoostKind::Exp),
+        BoostCount::Limited,
+        "limit fixture exp"
+    );
+    assert_eq!(
+        vision::boost_reward_count(&limit, BoostKind::Money),
+        BoostCount::Count(4),
+        "limit fixture money"
+    );
+    let share = load("main_small_share_badge.png");
+    assert_eq!(
+        vision::boost_reward_count(&share, BoostKind::Exp),
+        BoostCount::Share,
+        "share fixture exp"
+    );
+    assert_eq!(
+        vision::boost_reward_count(&share, BoostKind::Money),
+        BoostCount::Share,
+        "share fixture money"
+    );
+    let tan_share = load("main_tan_share_badge.png");
+    assert_eq!(
+        vision::boost_reward_count(&tan_share, BoostKind::Exp),
+        BoostCount::Share,
+        "tan share fixture exp"
+    );
+    assert_eq!(
+        vision::boost_reward_count(&tan_share, BoostKind::Money),
+        BoostCount::Share,
+        "tan share fixture money"
+    );
+}
+

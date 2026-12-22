@@ -88,6 +88,9 @@ struct Templates {
     ad_abort_dialog: Gray,
     play_badge_orange: Rgb,
     play_badge_cyan: Rgb,
+    limit_badge_cyan: Rgb,
+    share_badge_cyan: Rgb,
+    share_badge_orange: Rgb,
 }
 
 fn templates() -> &'static Templates {
@@ -121,6 +124,18 @@ fn templates() -> &'static Templates {
             "../assets/templates/play_badge_cyan.png"
         ))
         .expect("play_badge_cyan template"),
+        limit_badge_cyan: Rgb::from_image_bytes(include_bytes!(
+            "../assets/templates/limit_badge_cyan.png"
+        ))
+        .expect("limit_badge_cyan template"),
+        share_badge_cyan: Rgb::from_image_bytes(include_bytes!(
+            "../assets/templates/share_badge_cyan.png"
+        ))
+        .expect("share_badge_cyan template"),
+        share_badge_orange: Rgb::from_image_bytes(include_bytes!(
+            "../assets/templates/share_badge_orange.png"
+        ))
+        .expect("share_badge_orange template"),
     })
 }
 
@@ -275,6 +290,8 @@ pub fn classify_role(image: &Rgb) -> Role {
             total += 1;
         }
     }
+    // 活动期间大号角标可能显示为红色信封样式（同样带粉紫色像素），
+    // 宁可保持判大：误判小号会导致程序操作大号。
     if total > 0 && purple as f64 / total as f64 > 0.04 {
         Role::Big
     } else {
@@ -545,6 +562,8 @@ fn ocr_crop_box(image: &Rgb, b: (usize, usize, usize, usize)) -> String {
 pub enum BoostCount {
     Count(u32),
     Zero,
+    Limited,
+    Share,
     Unknown,
 }
 
@@ -719,7 +738,7 @@ fn ocr_badge_count(image: &Rgb, cx: f64, cy: f64, radius: f32) -> Option<u32> {
     None
 }
 
-fn match_template_color_roi(
+pub fn match_template_color_roi(
     image: &Rgb,
     roi: (usize, usize, usize, usize),
     templ: &Rgb,
@@ -797,6 +816,18 @@ fn is_play_badge(image: &Rgb, roi: (usize, usize, usize, usize)) -> bool {
     a.max(b) > 0.45
 }
 
+fn is_limit_badge(image: &Rgb, roi: (usize, usize, usize, usize)) -> bool {
+    let t = templates();
+    match_template_color_roi(image, roi, &t.limit_badge_cyan) > 0.7
+}
+
+fn is_share_badge(image: &Rgb, roi: (usize, usize, usize, usize)) -> bool {
+    let t = templates();
+    let cyan = match_template_color_roi(image, roi, &t.share_badge_cyan);
+    let orange = match_template_color_roi(image, roi, &t.share_badge_orange);
+    cyan.max(orange) > 0.8
+}
+
 pub fn boost_reward_count(image: &Rgb, kind: BoostKind) -> BoostCount {
     let idx = match kind {
         BoostKind::Exp => 0,
@@ -807,6 +838,12 @@ pub fn boost_reward_count(image: &Rgb, kind: BoostKind) -> BoostCount {
             Some(n) => BoostCount::Count(n),
             None => BoostCount::Unknown,
         };
+    }
+    if is_limit_badge(image, PLAY_BADGE_ROIS[idx]) {
+        return BoostCount::Limited;
+    }
+    if is_share_badge(image, PLAY_BADGE_ROIS[idx]) {
+        return BoostCount::Share;
     }
     if is_play_badge(image, PLAY_BADGE_ROIS[idx]) {
         return BoostCount::Zero;

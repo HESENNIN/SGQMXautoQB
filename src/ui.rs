@@ -1830,7 +1830,7 @@ impl UiState {
             VAlign::Top,
         );
         p.text(
-            "本地自然日 0 点重置",
+            "全部小号合计 · 0 点重置",
             card.x + card.w * 0.5,
             card.y + 17.0,
             card.w * 0.5 - 18.0,
